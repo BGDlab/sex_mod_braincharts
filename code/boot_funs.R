@@ -81,11 +81,11 @@ traj_points <- function(curves, by = "pheno") {
       max_F = extr_val(centile_M_minus_F_agez, which_max_gc(median_centile_Female)),
       age_max_F = extr_val(age_days, which_max_gc(median_centile_Female)),
       #age at male peak growth
-      max_deriv_M = extr_val(centile_M_minus_F_agez, which_max_gc(deriv_median_centile_Male)),
-      age_max_deriv_M = extr_val(age_days, which_max_gc(deriv_median_centile_Male)),
+      max_deriv_M = extr_val(centile_M_minus_F_agez, which_max_gc(abs(deriv_median_centile_Male))),
+      age_max_deriv_M = extr_val(age_days, which_max_gc(abs(deriv_median_centile_Male))),
       #age at female peak growth
-      max_deriv_F = extr_val(centile_M_minus_F_agez, which_max_gc(deriv_median_centile_Female)),
-      age_max_deriv_F = extr_val(age_days, which_max_gc(deriv_median_centile_Female)),
+      max_deriv_F = extr_val(centile_M_minus_F_agez, which_max_gc(abs(deriv_median_centile_Female))),
+      age_max_deriv_F = extr_val(age_days, which_max_gc(abs(deriv_median_centile_Female))),
       .by = all_of(by))
   
   #pivot and rejoin
