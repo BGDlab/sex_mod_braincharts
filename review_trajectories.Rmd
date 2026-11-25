@@ -14,11 +14,34 @@ setwd("/mnt/isilon/bgdlab_processing/Margaret/sex_mod_pvc")
 
 ```{r, warning=FALSE}
 source("code/review_setup.R")
+source("code/boot_funs.R")
+```
+
+plotting helper fun
+```{r}
+#reformat x to keep birth label
+reformat_x <- function(x_values, simplified=FALSE){
+  tickLabels <- c()
+  tickMarks <- c()
+  if(simplified==TRUE){
+    for (year in c(0, 25, 50, 75, 100)) {
+     tickMarks <- append(tickMarks, year * 365.25 + 280)
+    }
+    tickLabels <- c("Birth", "25", "50", "75", "100")
+  } else {
+    for (year in seq(0, 100, by = 10)) {
+      tickMarks <- append(tickMarks, year * 365.25 + 280)
+    }
+    tickLabels <- c("Birth", "10", "20", "30", "40", "50", "60", "70", "80", "90", "100")
+  }
+  
+  unit_lab <- "(years)"
+  list(scale_x_continuous(breaks = tickMarks, labels = tickLabels), labs(x = paste("Age at Scan", unit_lab)))
+}
 ```
 
 Read in LR test results (LR.df_plot) saved out by review_test_models.Rmd
 ```{r}
-stopifnot(file.exists("./data/LR_df_plot.rds")) #run review_test_models.Rmd first
 LR.df_plot <- readRDS("./data/LR_df_plot.rds")
 ```
 
@@ -66,25 +89,24 @@ sexdiffs_tbv <- sexdiffs_tbv_all %>%
   filter_sensitivity()
 ```
 
-check for undefined variances
-```{r}
-sexdiffs_tbv_all %>% 
-   group_by(weighted, age2plus, runnerup, cv_sample, pheno) %>%
-  summarise(pct_NA = (sum(is.na(centile_M_minus_F_agez))/n())*100) %>%
-  filter(pct_NA > 1) %>%
-  arrange(desc(pct_NA))
-```
-
 #Global Plots
 
 Average across splits to make summary plots for global phenos
 
 ```{r}
 sum_cols <- setdiff(names(sexdiffs_tbv), c("logAge_days", "cv_sample", "weighted", "pheno", "pheno_cat", "age_days"))
+glob_phenos_tbv <- sexdiffs_tbv %>% filter(pheno %in% global_list) 
 
+#get scaling values
+sc_val <- glob_phenos_tbv %>%
+  group_by(pheno, cv_sample) %>%
+  summarise(max_abs = max(abs(centile_M_minus_F_agez), na.rm = TRUE))
+```
+
+
+```{r}
 #test plots
-sexdiffs_tbv %>%
-  filter(pheno %in% global_list) %>%
+glob_phenos_tbv %>%
   filter(age_days >= 370) %>%
   group_by(pheno, cv_sample) %>%
   mutate(centile_M_minus_F_agez = centile_M_minus_F_agez / max(abs(centile_M_minus_F_agez)) * 100) %>%
@@ -94,8 +116,7 @@ sexdiffs_tbv %>%
   geom_line(aes(x=age_days, y=centile_M_minus_F_agez, group=pheno, color=pheno), linewidth=1.5) +
   facet_wrap(~cv_sample)
 
-sexdiffs_tbv %>%
-  filter(pheno %in% global_list) %>%
+glob_phenos_tbv %>%
   group_by(pheno, age_days) %>%
   #filtering outliers
   filter(age_days >= 370) %>%
@@ -105,112 +126,208 @@ sexdiffs_tbv %>%
   geom_line(aes(x=age_days, y=centile_M_minus_F_agez, group=pheno, color=pheno), linewidth=1.5)
 ```
 
+try adding confidence intervals
+
+###By Split
+
+```{r}
+boot <- readRDS("./data/glob_traj_boot_cis_test.rds") #test for now
+names(boot)
+boot$n_curves
+
+names(boot$bands)
+
+glob_phenos_tbv_ci <- left_join(glob_phenos_tbv, boot$bands, by=c('pheno', 'cv_sample', 'age_days'))
+
+pheno_labels <- c(
+      "total.SA" = "Total SA",
+      "mean.CT"  = "Mean CT",
+      "CBV"      = "Cerebellum",
+      "CSF"      = "Ventricles",
+      "GMV"      = "Cortical GM",
+      "sGMV"     = "Subcortical GM",
+      "WMV"      = "WM",
+      "TBV"      = "TBV"
+    )
+
+split_glob_traj_plt <- glob_phenos_tbv_ci %>%
+  mutate(age = (age_days - 280) / 365.25) %>%   #days -> years since birth
+  ggplot(aes(x=age, group=pheno, color=pheno, fill=pheno)) +
+  geom_hline(yintercept = 0, linetype='dashed', color='grey20') +
+  geom_ribbon(aes(ymin = sim_lower, ymax = sim_upper), color=NA, alpha = 0.2) + 
+  geom_line(aes(y=centile_M_minus_F_agez), linewidth=1.5) +
+  facet_wrap(~cv_sample, nrow=2) +
+  scale_color_discrete(labels = pheno_labels, name = "Phenotype") +
+  scale_fill_discrete(labels = pheno_labels,  name = "Phenotype") +
+  labs(x = "Age (years)", y = "Std. Median Sex Difference") +
+  theme_minimal()
+ggsave("figs/supplement/split_glob_traj.png", split_glob_traj_plt, dpi=600)
+```
+
+```{r}
+#add points of interest
+true_pts <- traj_points(glob_phenos_tbv, by=c("cv_sample", "pheno"))
+names(boot$point_cis)
+glob_phenos_point_ci <- left_join(true_pts, boot$point_cis, by=c('pheno', 'cv_sample', 'metric'))
+
+glob_phenos_point_ci %>%
+  filter(metric %in% c("max_M", "max_F", "max_deriv_M", "max_deriv_F")) %>%
+  select(pheno, cv_sample, metric, age, age_lower, age_upper) %>%
+  pivot_wider(names_from = metric, values_from = c(age_lower, age_upper, age)) %>%
+  mutate(overlap_max = age_lower_max_M <= age_upper_max_F & age_lower_max_F <= age_upper_max_M,
+         overlap_deriv = age_lower_max_deriv_M <= age_upper_max_deriv_F & age_lower_max_deriv_F <= age_upper_max_deriv_M) %>%
+  arrange(pheno, cv_sample)
+
+dodge <- position_dodge(width = 0.7)
+
+glob_phenos_point_ci %>%
+  mutate(across(c(age, age_lower, age_upper), ~ (.x - 280) / 365.25)) %>%   #days -> years since birth
+  ggplot(aes(y = metric, color = pheno, group = pheno)) +
+  geom_errorbar(aes(xmin = age_lower, xmax = age_upper),
+                orientation = "y", width = 0.3, linewidth = 0.6, position = dodge) +
+  geom_point(aes(x = age), size = 2, position = dodge) +
+  facet_wrap(~ cv_sample) +
+  labs(x = "Age (years)", y = NULL) +
+  theme_minimal()
+
+boot$point_cis %>%
+  filter(cv_sample == "mean") %>%
+  mutate(across(c(age_lower, age_upper), ~ (.x - 280) / 365.25)) %>%   #days -> years since birth
+  ggplot(aes(y = metric, color = pheno, group = pheno)) +
+  geom_errorbar(aes(xmin = age_lower, xmax = age_upper),
+                orientation = "y", width = 0.3, linewidth = 0.6, position = dodge) +
+  #geom_point(aes(x = age), size = 2, position = dodge) +
+  #facet_wrap(~ cv_sample) +
+  labs(x = "Age (years)", y = NULL) +
+  theme_minimal()
+```
+
+```{r}
+pheno_levels <- levels(factor(boot$boot_points$pheno))   # same order as your current discrete axis
+to_row <- function(p) match(p, pheno_levels)
+
+ridge_h <- 0.6    # density height, in row units (ridge sits in [row, row + ridge_h])
+ci_off  <- -0.2   # CI band position, relative to the tick
+
+dens_df <- boot$boot_points %>%
+  filter(cv_sample != "mean") %>%
+  mutate(age = (age - 280) / 365.25, row = to_row(pheno))
+
+ci_df <- boot$point_cis %>%
+  filter(cv_sample != "mean") %>%
+  mutate(across(c(age_lower, age_upper), ~ (.x - 280) / 365.25),
+         row = to_row(pheno) + ci_off)
+
+pts_df <- true_pts %>%
+  mutate(age = (age - 280) / 365.25, row = to_row(pheno) + ci_off)
+
+boot_point_density_plt <- ggplot(dens_df,
+    aes(x = age, y = row, group = pheno, fill = pheno, color = pheno)) +
+  geom_density_ridges(alpha = 0.6, scale = ridge_h, rel_min_height = 0.01,
+                      from = min_age, to = max_age) +
+  geom_errorbar(data = ci_df,
+                aes(xmin = age_lower, xmax = age_upper, y = row, color = pheno),
+                inherit.aes = FALSE, orientation = "y",
+                width = 0.3, linewidth = 0.5) +
+  geom_point(data = pts_df,
+             aes(x = age, y = row, color = pheno),
+             inherit.aes = FALSE, size = 1.8) +
+  scale_y_continuous(breaks = seq_along(pheno_levels),
+                     labels = pheno_labels[pheno_levels],
+                     expand = expansion(add = c(0.4, ridge_h + 0.1))) +
+  facet_grid(metric ~ cv_sample, scales = "free_y",
+             labeller = labeller(metric = metric_labels)) +
+  labs(x = "Age (years)", y = NULL) +
+  theme_minimal() +
+  theme(legend.position = "none",
+        panel.grid.minor.y = element_blank())
+ggsave("figs/supplement/boot_pts_density.png", boot_point_density_plt, dpi=600)
+```
+
+```{r}
+#rescale
+glob_phenos_point_sc <- left_join(glob_phenos_point_ci, sc_val) %>%
+  mutate(value = value /max_abs *100,
+         age_days=age)
+
+glob_phenos_tbv_sc <- glob_phenos_tbv_ci %>%
+  group_by(pheno, cv_sample) %>%
+  mutate(max_abs = max(abs(centile_M_minus_F_agez), na.rm = TRUE),   #unscaled divisor, before any overwrite
+         across(c(centile_M_minus_F_agez, sim_lower, sim_upper), ~ .x / max_abs * 100)) %>%
+  ungroup()
+
+metric_labels2 <- c(
+      "max_sex_diff" = "Max Sex Bias",
+      "min_sex_diff" = "Min Sex Bias",
+      "max_deriv"    = "Max Change Sex Bias",
+      "max_M"        = "Max Male",
+      "max_F"        = "Max Female",
+      "max_deriv_M"  = "Max Change Male",
+      "max_deriv_F"  = "Max Change Female"
+    )
+
+glob_phenos_tbv_sc %>%
+  ggplot(aes(x=age_days, group=pheno, color=pheno, fill=pheno)) +
+  geom_hline(yintercept = 0, linetype='dashed', color='grey20') +
+  geom_ribbon(aes(ymin = sim_lower, ymax = sim_upper), color=NA, alpha = 0.12) + 
+  geom_line(aes(x=age_days, y=centile_M_minus_F_agez, group=pheno, color=pheno), linewidth=1.5) +
+  geom_point(
+    data = glob_phenos_point_sc,
+    aes(x = age, y = value, color = pheno, shape = metric),
+    size = 4
+  ) +
+  scale_shape_manual(
+    values = c(
+      "max_sex_diff" = 19,
+      "min_sex_diff" = 15,
+      "max_deriv"    = 18,
+      "max_M"        = 2,
+      "max_F"        = 6,
+      "max_deriv_M"  = 3,
+      "max_deriv_F"  = 4
+    ),
+    labels = metric_labels2,
+    name = "Metric"
+  ) +
+  scale_color_discrete(labels = pheno_labels, name = "Phenotype") +
+  scale_fill_discrete(labels = pheno_labels,  name = "Phenotype") +
+  theme_minimal() +
+  theme(panel.grid.minor = element_blank()) +
+  facet_wrap(~cv_sample, nrow=2) +
+  reformat_x(glob_mean$age_days) +
+  labs(y="% Maximum Sex-Difference")
+
+```
+
+average, show confidence bands - density plot for points, cv sample plots in supplement
+
+##Average
+
 ```{r}
 sexdiffs_tbv %>%
   filter(pheno %in% global_list) %>%
   group_by(pheno, cv_sample) %>%
   summarise(min_age = min(age_days))
 
-glob_mean <- sexdiffs_tbv %>%
-  filter(pheno %in% global_list) %>%
+mean_cis <- boot$bands %>%
+  filter(cv_sample == "mean") %>%
+  select(pheno, age_days, sim_lower, sim_upper)
+
+glob_mean <- glob_phenos_tbv %>%
   group_by(pheno, age_days) %>%
-  #filtering outliers
-  #filter(age_days >= 370) %>%
-  summarise(across(all_of(sum_cols), mean)) %>%
-  #rescale
+  summarise(across(all_of(sum_cols), mean), .groups = "drop") %>%   #average splits A & B
+  left_join(mean_cis, by = c("pheno", "age_days")) %>%              #bands are already for the averaged curve
   group_by(pheno) %>%
-  mutate(centile_M_minus_F_agez = centile_M_minus_F_agez / max(abs(centile_M_minus_F_agez)) * 100) %>%
+  mutate(max_abs = max(abs(centile_M_minus_F_agez), na.rm = TRUE),   #unscaled divisor, before any overwrite
+         across(c(centile_M_minus_F_agez, sim_lower, sim_upper), ~ .x / max_abs * 100)) %>%
   ungroup()
 
-glob_mean_sums <- glob_mean %>%
-  summarize(#age at peak sex diff
-            max_sex_diff = extr_val(centile_M_minus_F_agez, which_max_gc(abs(centile_M_minus_F_agez))),
-            age_max_sex_diff = extr_val(age_days, which_max_gc(abs(centile_M_minus_F_agez))),
-            #age peak change in sex diff
-            max_deriv = extr_val(centile_M_minus_F_agez, which_max_gc(abs(deriv_M_minus_F_agez))),
-            age_max_deriv = extr_val(age_days, which_max_gc(abs(deriv_M_minus_F_agez))),
-            #age at male peak
-            max_M = extr_val(centile_M_minus_F_agez, which_max_gc(median_centile_Male)),
-            age_max_M = extr_val(age_days, which_max_gc(median_centile_Male)),
-            #age at female peak
-            max_F = extr_val(centile_M_minus_F_agez, which_max_gc(median_centile_Female)),
-            age_max_F = extr_val(age_days, which_max_gc(median_centile_Female)),
-            #age at male peak growth
-            max_deriv_M = extr_val(centile_M_minus_F_agez, which_max_gc(deriv_median_centile_Male)),
-            age_max_deriv_M = extr_val(age_days, which_max_gc(deriv_median_centile_Male)),
-            #age at female peak growth
-            max_deriv_F = extr_val(centile_M_minus_F_agez, which_max_gc(deriv_median_centile_Female)),
-            age_max_deriv_F = extr_val(age_days, which_max_gc(deriv_median_centile_Female)),
-            .by = pheno
-            )
-
-#pivot and rejoin
-values_long <- glob_mean_sums %>%
-  select(!starts_with("age_")) %>%
-  pivot_longer(cols = -c(pheno), names_to = "metric", values_to = "value")
-
-ages_long <- glob_mean_sums %>%
-  select(pheno, starts_with("age_")) %>%
-  pivot_longer(cols = starts_with("age_"), names_to = "metric", values_to = "age") %>%
-  mutate(metric = gsub("^age_", "", metric))
-
-glob_mean_sums_long <- left_join(values_long, ages_long, by = c("pheno", "metric"))
-
-#get age at min sex-diff separately to account for phenos crossing 0 multiple times
-# All zero crossings per pheno = "min sex-bias" points.
-# At each crossing, take whichever of the two flanking rows has smaller |value|.
-# Trajectories with no crossing fall back to the single closest-to-zero row.
-min_sex_diff_rows <- glob_mean %>%
-  arrange(pheno, age_days) %>%
-  group_by(pheno) %>%
-  mutate(
-    sign_now  = sign(centile_M_minus_F_agez),
-    sign_next = sign(lead(centile_M_minus_F_agez)),
-    crosses   = !is.na(sign_next) & sign_now != 0 & sign_next != 0 & sign_now != sign_next,
-    # mark the closer-to-zero row of each adjacent crossing pair
-    pick_here = crosses & abs(centile_M_minus_F_agez) <= abs(lead(centile_M_minus_F_agez)),
-    pick_next = lag(crosses & abs(centile_M_minus_F_agez) >  abs(lead(centile_M_minus_F_agez)),
-                    default = FALSE),
-    keep      = pick_here | pick_next,
-    any_cross = any(keep, na.rm = TRUE),
-    # fallback: if no crossing, keep the single global min |value|
-    keep      = if (any_cross[1]) keep
-                else abs(centile_M_minus_F_agez) == min(abs(centile_M_minus_F_agez), na.rm = TRUE)
-  ) %>%
-  filter(keep) %>%
-  ungroup() %>%
-  transmute(
-    pheno,
-    metric = "min_sex_diff",
-    value  = centile_M_minus_F_agez,
-    age    = age_days
-  )
-
-glob_mean_sums_long <- bind_rows(glob_mean_sums_long, min_sex_diff_rows)
-
-#reformat x to keep birth label
-reformat_x <- function(x_values, simplified=FALSE){
-  tickLabels <- c()
-  tickMarks <- c()
-  if(simplified==TRUE){
-    for (year in c(0, 25, 50, 75, 100)) {
-     tickMarks <- append(tickMarks, year * 365.25 + 280)
-    }
-    tickLabels <- c("Birth", "25", "50", "75", "100")
-  } else {
-    for (year in seq(0, 100, by = 10)) {
-      tickMarks <- append(tickMarks, year * 365.25 + 280)
-    }
-    tickLabels <- c("Birth", "10", "20", "30", "40", "50", "60", "70", "80", "90", "100")
-  }
-  
-  unit_lab <- "(years)"
-  list(scale_x_continuous(breaks = tickMarks, labels = tickLabels), labs(x = paste("Age at Scan", unit_lab)))
-}
+glob_mean_sums_long <- traj_points(glob_mean, by="pheno")
 
 cent_plt_pct_mean <- glob_mean %>%
   ggplot() +
   geom_hline(yintercept = 0, linetype='dashed', color='grey20') +
+  geom_ribbon(aes(ymin = sim_lower, ymax = sim_upper, x=age_days, fill=pheno), color=NA, alpha = 0.12) + 
   geom_line(aes(x=age_days, y=centile_M_minus_F_agez, group=pheno, color=pheno), linewidth=1.5) +
   geom_point(
     data = glob_mean_sums_long,
@@ -227,28 +344,15 @@ cent_plt_pct_mean <- glob_mean %>%
       "max_deriv_M"  = 3,
       "max_deriv_F"  = 4
     ),
-    labels = c(
-      "max_sex_diff" = "Max Sex Bias",
-      "min_sex_diff" = "Min Sex Bias",
-      "max_deriv"    = "Max Change Sex Bias",
-      "max_M"        = "Max Male",
-      "max_F"        = "Max Female",
-      "max_deriv_M"  = "Max Change Male",
-      "max_deriv_F"  = "Max Change Female"
-    ),
+    labels = metric_labels2,
     name = "Metric"
   ) +
   scale_color_discrete(
-    labels = c(
-      "total.SA" = "Total SA",
-      "mean.CT"  = "Mean CT",
-      "CBV"      = "Cerebellum",
-      "CSF"      = "Ventricles",
-      "GMV"      = "Cortical GM",
-      "sGMV"     = "Subcortical GM",
-      "WMV"      = "WM",
-      "TBV"      = "TBV"
-    ),
+    labels = pheno_labels,
+    name = "Phenotype"
+  ) +
+  scale_fill_discrete(
+    labels = pheno_labels,
     name = "Phenotype"
   ) +
   theme_minimal() +
