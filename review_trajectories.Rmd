@@ -177,7 +177,10 @@ glob_phenos_point_ci %>%
   mutate(overlap_max = age_lower_max_M <= age_upper_max_F & age_lower_max_F <= age_upper_max_M,
          overlap_deriv = age_lower_max_deriv_M <= age_upper_max_deriv_F & age_lower_max_deriv_F <= age_upper_max_deriv_M) %>%
   arrange(pheno, cv_sample)
+true_pts
+```
 
+```{r}
 dodge <- position_dodge(width = 0.7)
 
 glob_phenos_point_ci %>%
@@ -203,6 +206,7 @@ boot$point_cis %>%
 ```
 
 ```{r}
+library(ggridges)
 pheno_levels <- levels(factor(boot$boot_points$pheno))   # same order as your current discrete axis
 to_row <- function(p) match(p, pheno_levels)
 
@@ -221,6 +225,18 @@ ci_df <- boot$point_cis %>%
 pts_df <- true_pts %>%
   mutate(age = (age - 280) / 365.25, row = to_row(pheno) + ci_off)
 
+min_age <- (min(boot$boot_points$age)-280)/ 365.25
+max_age <- (max(boot$boot_points$age)-280)/ 365.25
+metric_labels <- c(
+      "max_sex_diff" = "Max Sex Bias",
+      "min_sex_diff" = "Min Sex Bias",
+      "max_deriv"    = "Max Change\nSex Bias",
+      "max_M"        = "Max Male",
+      "max_F"        = "Max Female",
+      "max_deriv_M"  = "Max Change\nMale",
+      "max_deriv_F"  = "Max Change\nFemale"
+    )
+
 boot_point_density_plt <- ggplot(dens_df,
     aes(x = age, y = row, group = pheno, fill = pheno, color = pheno)) +
   geom_density_ridges(alpha = 0.6, scale = ridge_h, rel_min_height = 0.01,
@@ -231,6 +247,7 @@ boot_point_density_plt <- ggplot(dens_df,
                 width = 0.3, linewidth = 0.5) +
   geom_point(data = pts_df,
              aes(x = age, y = row, color = pheno),
+             shape = 1,
              inherit.aes = FALSE, size = 1.8) +
   scale_y_continuous(breaks = seq_along(pheno_levels),
                      labels = pheno_labels[pheno_levels],
@@ -243,63 +260,6 @@ boot_point_density_plt <- ggplot(dens_df,
         panel.grid.minor.y = element_blank())
 ggsave("figs/supplement/boot_pts_density.png", boot_point_density_plt, dpi=600)
 ```
-
-```{r}
-#rescale
-glob_phenos_point_sc <- left_join(glob_phenos_point_ci, sc_val) %>%
-  mutate(value = value /max_abs *100,
-         age_days=age)
-
-glob_phenos_tbv_sc <- glob_phenos_tbv_ci %>%
-  group_by(pheno, cv_sample) %>%
-  mutate(max_abs = max(abs(centile_M_minus_F_agez), na.rm = TRUE),   #unscaled divisor, before any overwrite
-         across(c(centile_M_minus_F_agez, sim_lower, sim_upper), ~ .x / max_abs * 100)) %>%
-  ungroup()
-
-metric_labels2 <- c(
-      "max_sex_diff" = "Max Sex Bias",
-      "min_sex_diff" = "Min Sex Bias",
-      "max_deriv"    = "Max Change Sex Bias",
-      "max_M"        = "Max Male",
-      "max_F"        = "Max Female",
-      "max_deriv_M"  = "Max Change Male",
-      "max_deriv_F"  = "Max Change Female"
-    )
-
-glob_phenos_tbv_sc %>%
-  ggplot(aes(x=age_days, group=pheno, color=pheno, fill=pheno)) +
-  geom_hline(yintercept = 0, linetype='dashed', color='grey20') +
-  geom_ribbon(aes(ymin = sim_lower, ymax = sim_upper), color=NA, alpha = 0.12) + 
-  geom_line(aes(x=age_days, y=centile_M_minus_F_agez, group=pheno, color=pheno), linewidth=1.5) +
-  geom_point(
-    data = glob_phenos_point_sc,
-    aes(x = age, y = value, color = pheno, shape = metric),
-    size = 4
-  ) +
-  scale_shape_manual(
-    values = c(
-      "max_sex_diff" = 19,
-      "min_sex_diff" = 15,
-      "max_deriv"    = 18,
-      "max_M"        = 2,
-      "max_F"        = 6,
-      "max_deriv_M"  = 3,
-      "max_deriv_F"  = 4
-    ),
-    labels = metric_labels2,
-    name = "Metric"
-  ) +
-  scale_color_discrete(labels = pheno_labels, name = "Phenotype") +
-  scale_fill_discrete(labels = pheno_labels,  name = "Phenotype") +
-  theme_minimal() +
-  theme(panel.grid.minor = element_blank()) +
-  facet_wrap(~cv_sample, nrow=2) +
-  reformat_x(glob_mean$age_days) +
-  labs(y="% Maximum Sex-Difference")
-
-```
-
-average, show confidence bands - density plot for points, cv sample plots in supplement
 
 ##Average
 
@@ -323,6 +283,16 @@ glob_mean <- glob_phenos_tbv %>%
   ungroup()
 
 glob_mean_sums_long <- traj_points(glob_mean, by="pheno")
+
+metric_labels2 <- c(
+      "max_sex_diff" = "Max Sex Bias",
+      "min_sex_diff" = "Min Sex Bias",
+      "max_deriv"    = "Max Change Sex Bias",
+      "max_M"        = "Max Male",
+      "max_F"        = "Max Female",
+      "max_deriv_M"  = "Max Change Male",
+      "max_deriv_F"  = "Max Change Female"
+    )
 
 cent_plt_pct_mean <- glob_mean %>%
   ggplot() +
@@ -360,14 +330,6 @@ cent_plt_pct_mean <- glob_mean %>%
   labs(y="% Maximum Sex-Difference")
 saveRDS(cent_plt_pct_mean, "figs/ggobjs/glob_trajectories.rds")
 ggsave("figs/glob_trajectories.png", cent_plt_pct_mean, dpi=600, width=11, height=5)
-```
-
-look at sGMV
-
-```{r}
-glob_mean_sums_long %>% 
-  filter(pheno=="sGMV") %>%
-  mutate(age=(age-280)/365.25)
 ```
 
 #Convergence vs Divergence
