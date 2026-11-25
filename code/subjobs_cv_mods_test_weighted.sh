@@ -1,7 +1,7 @@
 #!/bin/bash
 #
 #SBATCH --job-name=w_test
-#SBATCH --time=36:00:00
+#SBATCH --time=40:00:00
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=1
 #SBATCH --mem-per-cpu=20G
@@ -32,7 +32,7 @@ echo "SIM DF: $SIMDF"
 #------------------
 
 BASE=/mnt/isilon/bgdlab_processing/Margaret/sex_mod_pvc/
-SINGULARITY_IMAGE="/mnt/isilon/bgdlab_processing/Margaret/sex_mod_pvc/containers/r_gamlss_0.2.18.sif"
+SINGULARITY_IMAGE="/mnt/isilon/bgdlab_processing/Margaret/sex_mod_pvc/containers/r_gamlss_0.3.0.sif"
 
 singularity run --cleanenv \
     -B $BASE \

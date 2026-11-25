@@ -37,7 +37,7 @@ echo "STRATA: $STRATA"
 BASE=/mnt/isilon/bgdlab_processing/Margaret/sex_mod_pvc/
 source $BASE/code/check_branch.sh
 #same container as the test fits (fit_cv_mods_test.R)
-SINGULARITY_IMAGE="/mnt/isilon/bgdlab_processing/Margaret/sex_mod_pvc/containers/r_gamlss_0.2.18.sif"
+SINGULARITY_IMAGE="/mnt/isilon/bgdlab_processing/Margaret/sex_mod_pvc/containers/r_gamlss_0.3.0.sif"
 
 #outputs readable/writable by everyone, whoever submits the job
 umask 000

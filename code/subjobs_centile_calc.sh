@@ -41,7 +41,7 @@ echo "DX: $DX"
 #------------------
 
 BASE=/mnt/isilon/bgdlab_processing/Margaret/sex_mod_pvc/
-SINGULARITY_IMAGE="/mnt/isilon/bgdlab_processing/Margaret/sex_mod_pvc/containers/r_gamlss_0.2.18.sif"
+SINGULARITY_IMAGE="/mnt/isilon/bgdlab_processing/Margaret/sex_mod_pvc/containers/r_gamlss_0.3.0.sif"
 
 singularity run --cleanenv \
     -B $BASE \
