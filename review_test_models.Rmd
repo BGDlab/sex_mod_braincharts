@@ -77,7 +77,8 @@ Get RESI effect size
 
 ```{r}
 LR.df2 <- LR.df %>%
-  mutate(resi = fsq2S(fsq),
+ mutate(resi = fsq2S(pmax(fsq, 0)),
+         resi = ifelse(fsq < 0, NA, resi), #guard against neg fsq (full dev > null dev)
     pheno_cat = factor(case_when(
     pheno %in% vent_list ~ "Ventricular Vol",
     pheno %in% global_list ~ "Global Vol",
@@ -106,6 +107,7 @@ LR.df_plot <- LR.df2 %>%
     pheno == "CBV" ~ "Cerebellum",
     TRUE ~ label
   )) %>%
+  mutate(p_val = ifelse(is.na(p_val) & full_dev > null_dev, 1, p_val)) %>% #put worse-fit full mods to 1
   group_by(total, cv_sample, age2plus, weighted, runnerup) %>% #apply FDR correction within each combo
   mutate(
     p.val_fdr = p.adjust(
@@ -117,6 +119,9 @@ LR.df_plot <- LR.df2 %>%
   mutate(sig_fdr = ifelse(p.val_fdr <=0.05, TRUE, FALSE)) %>%
   mutate(sig_fsq = ifelse(sig_fdr==TRUE, fsq, NA),
          sig_resi = ifelse(sig_fdr==TRUE, resi, NA))
+
+#confirm
+stopifnot(LR.df_plot %>% filter(full_dev > null_dev, p.val_fdr <= 0.05) %>% nrow() == 0)
 
 LR.df_plot$cv_sample <- factor(LR.df_plot$cv_sample, levels = c("A", "B"))
 #save for review_trajectories.Rmd
@@ -186,9 +191,9 @@ ct_sum <- LR.df_plot %>%
   mutate(pct_sig = (n_sig/n)*100,
          analysis = case_when(
            weighted==FALSE & age2plus == FALSE & runnerup == FALSE ~ "main",
-           weighted==TRUE & age2plus == FALSE & runnerup == FALSE ~ "weighted", #should have no rows
+           weighted==TRUE & age2plus == FALSE & runnerup == FALSE ~ "weighted",
            weighted==FALSE & age2plus == TRUE & runnerup == FALSE ~ "age2plus",
-           weighted==FALSE & age2plus == FALSE & runnerup == TRUE ~ "runnerup" #should have no rows
+           weighted==FALSE & age2plus == FALSE & runnerup == TRUE ~ "runnerup"
          ),
          tested = case_when(
            total == FALSE & effect == "sex_age" ~ "age-by-sex",
@@ -227,6 +232,7 @@ range(LR.df_uncor$sig_resi, na.rm=T)
 LR.df_uncor_novent <- LR.df_uncor %>%
   filter(!(pheno %in% c(vent_list, not_plotted$pheno)))
 range(LR.df_uncor_novent$resi)
+stopifnot(max(LR.df_uncor_novent$resi) < .1)
 full_plt_uncor <- plot_cv_brain(df = LR.df_uncor_novent, 
                           fill_var = resi, 
                           fill_name = "S", 
@@ -282,6 +288,7 @@ LR.df_w_novent <- LR.df_plot %>%
   filter_sensitivity(keep="weighted") %>%
   filter(!(pheno %in% c(vent_list, not_plotted$pheno)))
 range(LR.df_w_novent$resi)
+stopifnot(max(LR.df_w_novent$resi)<.1)
 full_plt_uncor <- plot_cv_brain(df = LR.df_w_novent, 
                           fill_var = resi, 
                           fill_name = "S", 
@@ -293,7 +300,7 @@ full_plt_uncor <- plot_cv_brain(df = LR.df_w_novent,
                           include_global = TRUE, 
                           rel_widths = c(3, .6),
                           direction = -1,
-                          fill_values = NULL) #keeping same scale from unweighted models
+                          fill_values = NULL)
 
 ggsave("figs/supplement/resi_uncorrected_weight.png", full_plt_uncor, dpi=600, height=8.5, width=7.1, bg = "white")
 ```
@@ -327,6 +334,7 @@ LR.df_w_novent <- LR.df_plot %>%
   filter_sensitivity(keep="age2plus") %>%
   filter(!(pheno %in% c(vent_list, not_plotted$pheno)))
 range(LR.df_w_novent$resi)
+stopifnot(max(LR.df_w_novent$resi) < .1)
 full_plt_uncor <- plot_cv_brain(df = LR.df_w_novent, 
                           fill_var = resi, 
                           fill_name = "S", 
@@ -354,6 +362,7 @@ LR.df_w_novent <- LR.df_plot %>%
   filter_sensitivity(keep="runnerup") %>%
   filter(!(pheno %in% c(vent_list, not_plotted$pheno)))
 range(LR.df_w_novent$resi)
+stopifnot(max(LR.df_w_novent$resi) < 0.1)
 full_plt_uncor <- plot_cv_brain(df = LR.df_w_novent,
                           fill_var = resi,
                           fill_name = "S",
@@ -398,8 +407,8 @@ ggplot(LR.df_tot) +
 #removing ventricles for visualization:
 LR.df_tot_novent <- LR.df_tot %>%
   filter(!(pheno %in% c(vent_list, not_plotted$pheno)))
-range(LR.df_tot_novent$resi)
-
+range(LR.df_tot_novent$resi, na.rm=T)
+stopifnot(max(LR.df_tot_novent$resi, na.rm=T) < .1)
 full_plt_tot <- plot_cv_brain(df = LR.df_tot_novent, 
                           fill_var = resi, 
                           fill_name = "S", 
@@ -435,6 +444,7 @@ LR.df_w_novent <- LR.df_plot %>%
   filter_sensitivity(keep="weighted") %>%
   filter(!(pheno %in% c(vent_list, not_plotted$pheno)))
 range(LR.df_w_novent$resi)
+stopifnot(LR.df_w_novent$resi < .1)
 full_plt_uncor <- plot_cv_brain(df = LR.df_w_novent, 
                           fill_var = resi, 
                           fill_name = "S", 
@@ -461,6 +471,7 @@ LR.df_w_novent <- LR.df_plot %>%
   filter_sensitivity(keep="age2plus") %>%
   filter(!(pheno %in% c(vent_list, not_plotted$pheno)))
 range(LR.df_w_novent$resi)
+stopifnot(LR.df_w_novent$resi < .1)
 full_plt_uncor <- plot_cv_brain(df = LR.df_w_novent, 
                           fill_var = resi, 
                           fill_name = "S", 
@@ -487,6 +498,7 @@ LR.df_w_novent <- LR.df_plot %>%
   filter_sensitivity(keep="runnerup") %>%
   filter(!(pheno %in% c(vent_list, not_plotted$pheno)))
 range(LR.df_w_novent$resi)
+stopifnot(LR.df_w_novent$resi < .1)
 full_plt_uncor <- plot_cv_brain(df = LR.df_w_novent,
                           fill_var = resi,
                           fill_name = "S",
@@ -522,7 +534,7 @@ ggplot(LR.df_tot_sex) +
 LR.df_tot_sex_novent <- LR.df_tot_sex %>%
   filter(!(pheno %in% c(vent_list, not_plotted$pheno)))
 range(LR.df_tot_sex_novent$resi)
-
+stopifnot(max(LR.df_tot_sex_novent$resi) < .2)
 full_plt_tot_sex <- plot_cv_brain(df = LR.df_tot_sex_novent, 
                           fill_var = resi, 
                           fill_name = "S", 
@@ -581,6 +593,7 @@ LR.df_w_novent <- LR.df_plot %>%
   filter_sensitivity(keep="weighted") %>%
   filter(!(pheno %in% c(vent_list, not_plotted$pheno)))
 range(LR.df_w_novent$resi)
+stopifnot(max(LR.df_w_novent$resi) < .2)
 full_plt_uncor <- plot_cv_brain(df = LR.df_w_novent, 
                           fill_var = resi, 
                           fill_name = "S", 
@@ -606,6 +619,7 @@ LR.df_w_novent <- LR.df_plot %>%
   filter_sensitivity(keep="age2plus") %>%
   filter(!(pheno %in% c(vent_list, not_plotted$pheno)))
 range(LR.df_w_novent$resi)
+stopifnot(max(LR.df_w_novent$resi) < .2)
 full_plt_uncor <- plot_cv_brain(df = LR.df_w_novent, 
                           fill_var = resi, 
                           fill_name = "S", 
@@ -631,6 +645,7 @@ LR.df_w_novent <- LR.df_plot %>%
   filter_sensitivity(keep="runnerup") %>%
   filter(!(pheno %in% c(vent_list, not_plotted$pheno)))
 range(LR.df_w_novent$resi)
+stopifnot(max(LR.df_w_novent$resi) < .2)
 full_plt_uncor <- plot_cv_brain(df = LR.df_w_novent,
                           fill_var = resi,
                           fill_name = "S",
@@ -710,7 +725,7 @@ centile_df_table <- centile_df %>%
          idp = pheno) %>%
   mutate(model = ifelse(model=="full", "full (age-varying sex effect)", "null (sex intercept)"))
 
-fwrite(centile_df_table, "figs/supplement/significance_test_results.csv")
+fwrite(centile_df_table, "figs/supplement/centile_coverage.csv")
 ```
 
 plot
