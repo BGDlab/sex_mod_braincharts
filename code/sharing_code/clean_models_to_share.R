@@ -20,7 +20,7 @@ fig_path <- as.character(args[7]) #save testing outputs
 pheno <- get_y(mod) %>% as.character()
 
 #clean model & save
-clean_mod <- sanitize_gamlss(mod, grid_n=5000)
+clean_mod <- sanitize_gamlss(mod, fit_data = df)
 clean_filename <- paste0(save_path, "/", pheno, "_split", split, "_total", total, "_sharing_model.rds")
 saveRDS(clean_mod, clean_filename)
 
@@ -40,7 +40,8 @@ z_path <- file.path(fig_path, paste0("/", pheno, "_", split,"_total",total, "_zd
 saveRDS(z_df, z_path, compress = FALSE)
 
 #plot overlay centile fans
-sim_list <- sim_grid(df, "logAge_days", "sexMale", special_term = "sexMale_x_logAge = sexMale * logAge_days")
+sim_list <- sim_grid(df, "logAge_days", "sexMale",
+                     special_term = "sexEffect = 2 * sexMale - 1")
 plt <- compare_centile_fans(mod,
                             clean_mod,
                             df=df,
