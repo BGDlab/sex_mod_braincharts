@@ -33,7 +33,6 @@ z_df <- data.frame(
   total = total,
   z_max     = z_comp$z_diffs[["max"]],
   z_mean    = z_comp$z_diffs[["mean"]],
-  n_ties    = z_comp$n_tied,
   stringsAsFactors = FALSE
 )
 z_path <- file.path(fig_path, paste0("/", pheno, "_", split,"_total",total, "_zdiffs.rds"))
