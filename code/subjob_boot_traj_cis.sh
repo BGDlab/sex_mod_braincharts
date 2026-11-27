@@ -4,7 +4,7 @@
 #SBATCH --time=4:00:00
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=1
-#SBATCH --mem-per-cpu=16G
+#SBATCH --mem-per-cpu=40G
 #SBATCH --output=/mnt/isilon/bgdlab_processing/Margaret/sex_mod_pvc/code/jobfiles/combine_boot/R-traj-%A.out
 #SBATCH --error=/mnt/isilon/bgdlab_processing/Margaret/sex_mod_pvc/code/jobfiles/combine_boot/R-traj-%A.err
 #usage: sbatch ./code/subjob_boot_traj_cis.sh <split A boot dir> <split B boot dir> <out .rds>
@@ -18,7 +18,7 @@ OUT_FILE=$(realpath -m $3)
 BASE=/mnt/isilon/bgdlab_processing/Margaret/sex_mod_pvc
 source $BASE/code/check_branch.sh
 
-SINGULARITY_IMAGE="$BASE/containers/r_gamlss_0.2.19.sif"
+SINGULARITY_IMAGE="$BASE/containers/r_gamlss_0.3.0.sif"
 
 script=$BASE/code/boot_traj_cis.R
 

@@ -5,7 +5,7 @@ library(tools)
 
 # Define root directory
 #root_dirs <- Sys.glob("/mnt/isilon/bgdlab_processing/Margaret/sex_mod_pvc/figs/")
-root_dirs <- Sys.glob("/mnt/isilon/bgdlab_processing/Margaret/sex_mod_pvc/cv_sample_?_train/*/centile_plots/")
+root_dirs <- Sys.glob("/mnt/isilon/bgdlab_processing/Margaret/sex_mod_pvc/cv_sample_?_test/*/*/")
 
 args <- commandArgs(trailingOnly=TRUE)
 fname <- as.character(args[1])

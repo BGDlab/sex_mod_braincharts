@@ -10,7 +10,7 @@
 
 
 BASE=/mnt/isilon/bgdlab_processing/Margaret/sex_mod_pvc
-SINGULARITY_IMAGE="$BASE/containers/r_gamlss_0.2.16.sif"
+SINGULARITY_IMAGE="$BASE/containers/r_gamlss_0.3.0.sif"
 script=$BASE/code/sharing_code/clean_models_to_share.R
 CONFIGFN=$BASE/code/config_files/cv_sample_logAgeTRUE_clean_config.txt
 
