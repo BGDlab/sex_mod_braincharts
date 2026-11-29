@@ -32,6 +32,7 @@ length(unique(df$src_subject_id))
 names(df)[grepl("index", names(df), ignore.case=T)]
 
 length(unique(df$INDEX.ID))
+length(unique(df$study))
 sum(is.na(df$INDEX.ID))
 
 
@@ -148,17 +149,6 @@ slip_rename %>%
 very few subjects pass
 
 rename cols as needed:
-
-[1] "SUBC.Left.Lateral.Ventricle"        "SUBC.Left.Cerebellum.White.Matter"  "SUBC.Left.Cerebellum.Cortex"       
- [4] "SUBC.Left.Thalamus.Proper"          "SUBC.Left.Caudate"                  "SUBC.Left.Putamen"                 
- [7] "SUBC.Left.Pallidum"                 "SUBC.3rd.Ventricle"                 "SUBC.4th.Ventricle"                
-[10] "SUBC.Brain.Stem"                    "SUBC.Left.Hippocampus"              "SUBC.Left.Amygdala"                
-[13] "SUBC.Left.Accumbens.area"           "SUBC.Left.VentralDC"                "SUBC.Right.Cerebellum.White.Matter"
-[16] "SUBC.Right.Cerebellum.Cortex"       "SUBC.Right.Thalamus.Proper"         "SUBC.Right.Caudate"                
-[19] "SUBC.Right.Putamen"                 "SUBC.Right.Pallidum"                "SUBC.Right.Hippocampus"            
-[22] "SUBC.Right.Amygdala"                "SUBC.Right.Accumbens.area"          "SUBC.Right.VentralDC"              
-[25] "SUBC.Right.Lateral.Ventricle"       "SUBC.CC_Posterior"                  "SUBC.CC_Mid_Posterior"             
-[28] "SUBC.CC_Central"                    "SUBC.CC_Mid_Anterior"               "SUBC.CC_Anterior"                  
 
 ```{r}
 slip_rename2 <- slip_rename %>%
