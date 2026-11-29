@@ -51,7 +51,7 @@ glob_phenos_tbv <- readRDS("./data/global_pheno_traj.rds")
 Average across splits to make summary plots for global phenos
 
 ```{r}
-sum_cols <- setdiff(names(sexdiffs_tbv), c("logAge_days", "cv_sample", "weighted", "pheno", "pheno_cat", "age_days"))
+sum_cols <- setdiff(names(glob_phenos_tbv), c("logAge_days", "cv_sample", "weighted", "pheno", "pheno_cat", "age_days"))
 
 #get scaling values
 sc_val <- glob_phenos_tbv %>%
@@ -220,8 +220,7 @@ ggsave("figs/supplement/boot_pts_density.png", boot_point_density_plt, dpi=600)
 ##Average
 
 ```{r}
-sexdiffs_tbv %>%
-  filter(pheno %in% global_list) %>%
+glob_phenos_tbv %>%
   group_by(pheno, cv_sample) %>%
   summarise(min_age = min(age_days))
 
