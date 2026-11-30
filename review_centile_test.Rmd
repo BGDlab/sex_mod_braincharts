@@ -10,6 +10,7 @@ knitr::opts_chunk$set(echo = TRUE)
 
 ```{r}
 setwd("/mnt/isilon/bgdlab_processing/Margaret/sex_mod_pvc")
+source("code/review_setup.R")
 ```
 
 ```{r, warning=FALSE}}
@@ -131,7 +132,7 @@ cent_test.df_full <- bind_rows(output_fread, .id="file") %>%
     dx_sig_fdr = ifelse(dx_p.val_fdr <= 0.05, TRUE, FALSE),
     case.control_resi = d2S(d = d, pi = pi)
   ) %>%
-  #get back sign from d - pending approval from simon
+  #get back sign from d
   mutate(case.control_resi = ifelse(d < 0, -case.control_resi, case.control_resi)) %>%
   ungroup()
 ```
@@ -152,7 +153,7 @@ cent_test.df_uncor %>%
 #just focus on main analyses for now
   
 uncor_d_plt <- cent_test.df_uncor %>%
-  filter(dx_sig_fdr == TRUE & weighted == FALSE & age2plus==FALSE) %>%
+  filter_sensitivity() %>%
   ggplot() +
   geom_col(aes(x=pheno, y= d, fill=model), position="dodge") +
   theme(axis.text.x = element_blank()) +
@@ -160,19 +161,13 @@ uncor_d_plt <- cent_test.df_uncor %>%
 #ggplotly(uncor_d_plt)
 
 cent_test.df_uncor %>%
-  filter(dx_sig_fdr == TRUE & pheno %in% global_list & weighted == FALSE & age2plus==FALSE) %>%
+  filter_sensitivity() %>%
+  filter(dx_sig_fdr == TRUE & pheno %in% global_list) %>%
   ggplot() +
   geom_col(aes(x=dx_tested, y= case.control_resi), position="dodge") +
   theme_bw() +
   theme(axis.text.x = element_text(angle = 90, vjust = 0.5, hjust = 1)) +
   facet_grid(model~pheno)
-
-cent_test.df_uncor %>% 
-  filter(weighted == FALSE & age2plus==FALSE) %>%
-  mutate(effect_dir = sign(d)) %>%
-  filter(dx_sig_fdr==TRUE & model == "full") %>%
-  group_by(dx_tested, pheno_cat, effect_dir) %>%
-  summarise(n=n())
 ```
 
 
@@ -181,7 +176,8 @@ for (dx_name in dx_levels) {
 
   # Filter and rename
   dx.df_uncor <- cent_test.df_uncor %>%
-    dplyr::filter(dx_tested == dx_name & model !="diff" & weighted == FALSE & age2plus==FALSE) %>%
+    filter_sensitivity() %>%
+    dplyr::filter(dx_tested == dx_name & model !="diff") %>%
     dplyr::rename(sig_fdr = dx_sig_fdr) %>%
     mutate(model = case_when(
       model == "full" ~ "Sex-Moderated Model",
@@ -242,7 +238,8 @@ brain plots across dx for just full model
 vent_list <- c("CSF", "SUBC.Left.Lateral.Ventricle", "SUBC.Right.Lateral.Ventricle", "SUBC.3rd.Ventricle", "SUBC.4th.Ventricle")
 
 dx_all <- cent_test.df_uncor %>%
-  dplyr::filter(model == "full" & weighted == FALSE & age2plus==FALSE) %>%
+  filter_sensitivity() %>%
+  dplyr::filter(model == "full") %>%
   filter(!(pheno %in% vent_list)) %>%
   dplyr::rename(sig_fdr = dx_sig_fdr)
 
@@ -271,7 +268,7 @@ boxplot
 ```{r}
 #just main analyses
 cent_df_main <- cent_df %>% 
-  filter(weighted==FALSE & age2plus==FALSE)
+  filter_sensitivity()
 
 ####get sig plots
 y_pos <- cent_df_main %>%
@@ -325,7 +322,8 @@ for (dx_name in dx_levels) {
 
   # Filter and rename
   dx.df_uncor <- cent_test.df_uncor %>%
-    dplyr::filter(dx_tested == dx_name & model !="diff" & weighted == TRUE & age2plus==FALSE) %>%
+    filter_sensitivity(keep="weighted") %>%
+    dplyr::filter(dx_tested == dx_name & model !="diff") %>%
     dplyr::rename(sig_fdr = dx_sig_fdr) %>%
     mutate(model = case_when(
       model == "full" ~ "Sex-Moderated Model",
@@ -386,7 +384,8 @@ for (dx_name in dx_levels) {
 
   # Filter and rename
   dx.df_uncor <- cent_test.df_uncor %>%
-    dplyr::filter(dx_tested == dx_name & model != "diff" & pheno %in% ct_list & age2plus == TRUE) %>%
+    filter_sensitivity(keep="age2plus") %>%
+    dplyr::filter(dx_tested == dx_name & model != "diff" & pheno %in% ct_list) %>%
     dplyr::rename(sig_fdr = dx_sig_fdr) %>%
     mutate(model = case_when(
       model == "full" ~ "Sex-Moderated Model",
@@ -475,7 +474,7 @@ table(dx_all$age2plus, dx_all$pheno_cat)
 
 # Compute symmetric range for color scale
 range(dx_all$case.control_resi, na.rm = TRUE)
-sym_range <- c(-.45, .45)
+sym_range <- c(-.5, .5)
 
 dx_brain_plt_total <- plot_cv_brain(df = dx_all, 
                           fill_var = case.control_resi, 
@@ -497,14 +496,15 @@ weighted models
 
 ```{r}
 dx_all_weighted <- cent_test.df_full %>%
-  dplyr::filter(model == "full" & total == TRUE & weighted==TRUE) %>%
+  filter_sensitivity(keep = "weighted") %>%
+  dplyr::filter(model == "full" & total == TRUE) %>%
   #for ct, use age2plus model
   #filter((age2plus==TRUE & pheno %in% ct_list) | (age2plus==FALSE & !(pheno %in% ct_list))) %>%
   dplyr::rename(sig_fdr = dx_sig_fdr)
 
 # Compute symmetric range for color scale
 range(dx_all_weighted$case.control_resi, na.rm = TRUE)
-sym_range <- c(-.45, .45) #keep consistent with original phot
+sym_range <- c(-.5, .5) #keep consistent with original phot
 
 dx_brain_plt_weighted_total <- plot_cv_brain(df = dx_all_weighted, 
                           fill_var = case.control_resi, 
@@ -604,7 +604,7 @@ Male-biased disorders -> false positives, female-biased disorders -> false negat
 plot on brains
 
 ```{r}
-cent_test_change_unweighted <- cent_test_change %>% filter(weighted==FALSE)
+cent_test_change_unweighted <- cent_test_change %>% filter_sensitivity()
 
 cent_test_change_unweighted$sig_fdr <- TRUE #all sig by definition
 
@@ -629,8 +629,9 @@ ggsave("figs/supplement/dx_brain_change_plt.png", dx_brain_change_plt, width=17,
 Are patients more or less likely to have extreme centiles?
 
 ```{r}
+cent_test_path <- "/mnt/isilon/bgdlab_processing/Margaret/sex_mod_pvc/dx_tests/"
 # Use Sys.glob to expand wildcard paths
-paths <- Sys.glob(file.path(test_path, "*total*_extcent_fisher.csv"))
+paths <- Sys.glob(file.path(cent_test_path, "*total*_extcent_fisher.csv"))
 
 # Read all matching CSVs
 ext_cent_fish <- lapply(paths, fread)
@@ -698,7 +699,8 @@ for (dx_name in dx_levels) {
 
   # Filter and rename
   dx.df_uncor <- ext_cent_fish_df %>%
-    dplyr::filter(dx_tested == dx_name & total == FALSE & age2plus==FALSE & weighted==FALSE)
+    filter_sensitivity() %>%
+    dplyr::filter(dx_tested == dx_name & total == FALSE)
 
   # Compute symmetric range for color scale
   d_range <- range(dx.df_uncor$pct_diff, na.rm = TRUE)
@@ -794,7 +796,8 @@ for (dx_name in dx_levels) {
 
   # Filter and rename
   dx.df_uncor <- ext_cent_fish_df %>%
-    dplyr::filter(dx_tested == dx_name & total == FALSE & age2plus==FALSE & weighted==TRUE)
+    filter_sensitivity(keep="weighted") %>%
+    dplyr::filter(dx_tested == dx_name & total == FALSE)
 
   # Compute symmetric range for color scale
   d_range <- range(dx.df_uncor$pct_diff, na.rm = TRUE)
@@ -851,12 +854,12 @@ for (dx_name in dx_levels) {
 
   plt_full_titled <- assemble_panel(
     full_parts,
-    paste(dx_name, "effects from QC-weighted sex-moderated model")
+    paste(dx_name, "effects from QC-weighted\nsex-moderated model")
   )
 
   plt_null_titled <- assemble_panel(
     null_parts,
-    paste(dx_name, "effects from QC-weighted sex-intercept model")
+    paste(dx_name, "effects from QC-weighted\nsex-intercept model")
   )
 
   # Use one shared legend (same scale, so either legend works)
@@ -960,12 +963,13 @@ brainplots across dx
 
 ```{r}
 dx_all <- ext_cent_fish_df %>%
-  dplyr::filter(model == "full" & total == FALSE & weighted==FALSE & age2plus==FALSE) %>%
+  filter_sensitivity() %>%
+  dplyr::filter(model == "full" & total == FALSE) %>%
   mutate(dx_ext = paste(dx_tested, ext, sep="_"))
 
 # Compute symmetric range for color scale
 range(dx_all$pct_diff, na.rm = TRUE)
-sym_range <- c(-32.1, 32.1)
+sym_range <- c(-32, 32)
 
 dx_high <- dx_all %>% filter(ext=="high")
 dx_low <- dx_all %>% filter(ext=="low")
@@ -1073,7 +1077,7 @@ dx_all <- ext_cent_fish_df %>%
 
 # Compute symmetric range for color scale
 range(dx_all$pct_diff, na.rm = TRUE)
-sym_range <- c(-32.1, 32.1)
+sym_range <- c(-32, 32)
 
 dx_high <- dx_all %>% filter(ext=="high")
 dx_low <- dx_all %>% filter(ext=="low")
@@ -1149,12 +1153,13 @@ plot from weighted models
 
 ```{r}
 dx_all_weighted <- ext_cent_fish_df %>%
-  dplyr::filter(model == "full" & total == TRUE & weighted==TRUE) %>%
+  filter_sensitivity(keep="weighted") %>%
+  dplyr::filter(model == "full" & total == TRUE) %>%
   mutate(dx_ext = paste(dx_tested, ext, sep="_"))
 
 # Compute symmetric range for color scale
 range(dx_all_weighted$pct_diff, na.rm = TRUE)
-sym_range <- c(-30, 30)
+sym_range <- c(-32, 32)
 
 dx_high <- dx_all_weighted %>% filter(ext=="high")
 dx_low <- dx_all_weighted %>% filter(ext=="low")
