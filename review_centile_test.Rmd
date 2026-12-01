@@ -13,31 +13,14 @@ setwd("/mnt/isilon/bgdlab_processing/Margaret/sex_mod_pvc")
 source("code/review_setup.R")
 ```
 
-```{r, warning=FALSE}}
-if(!require('pacman')) {
-  install.packages('pacman')
-}
-pacman::p_load(data.table, ggplot2, tidyverse, stats, skimr, rlang, ggrepel, gamlss, ggseg, ggsegExtra, RESI, paletteer, patchwork, plotly, pracma, gcplyr, legendry, gghighlight, forcats, ggpubr, cowplot, EnvStats, binom)
+```{r, warning=FALSE}
+#review_setup.R loads shared packages, pheno lists, vent_list, filter_sensitivity() & plot_cv_brain()
+#only load extras used in this notebook
+pacman::p_load(ggpubr, EnvStats, binom)
 
-#devtools::install_github("BGDlab/gamlssTools", force=TRUE)
-library(gamlssTools)
-
-sa_list <- readRDS("./pheno_lists/cortical_surf.rds")
-ct_list <- readRDS("./pheno_lists/cortical_thickness.rds")
-vol_list <- readRDS("./pheno_lists/cortical_vols.rds")
-global_list <- readRDS("./pheno_lists/global_vols.rds")
-sub_list <- readRDS("./pheno_lists/subcortical_vols.rds")
-pheno_list <- c(global_list, vol_list, sa_list, ct_list, sub_list)
 #just looking at non-TBV-corrected results for now
-test_path <- "/mnt/isilon/bgdlab_processing/Margaret/sex_mod_pvc/dx_tests"
-
+dx_test_path <- "/mnt/isilon/bgdlab_processing/Margaret/sex_mod_pvc/dx_tests"
 dx_levels <- c("SCZ", "ALZ", "ASD", "MDD", "GAD", "ADHD")
-
-# install.packages("remotes")
-remotes::install_github("BGDlab/ggsegTissue")
-library(ggsegTissue)
-#remotes::install_github("ggseg/ggsegExtra")
-source("code/plot_cv_brain.R")
 ```
 
 #Read & Prep CSVs
@@ -46,7 +29,7 @@ just visualize global centiles for now
 
 ```{r}
 #CASES
-paths <- Sys.glob(file.path(test_path, "*mean_scores.csv")) %>% unlist()
+paths <- Sys.glob(file.path(dx_test_path, "*mean_scores.csv")) %>% unlist()
 
 #CONTROLS
 glob_path <- "/mnt/isilon/bgdlab_processing/Margaret/sex_mod_pvc/cv_sample_?_test/*global*totalFALSE*/"
@@ -80,7 +63,7 @@ rm(cent_df_list)
 Case-Control results
 ```{r}
 # Use Sys.glob to expand wildcard paths
-paths <- Sys.glob(file.path(test_path, "*total*_casecontrol_test.csv"))
+paths <- Sys.glob(file.path(dx_test_path, "*total*_casecontrol_test.csv"))
 
 # Read all matching CSVs
 output_fread <- lapply(paths, fread)
@@ -154,6 +137,7 @@ cent_test.df_uncor %>%
   
 uncor_d_plt <- cent_test.df_uncor %>%
   filter_sensitivity() %>%
+  filter(dx_sig_fdr == TRUE) %>%
   ggplot() +
   geom_col(aes(x=pheno, y= d, fill=model), position="dodge") +
   theme(axis.text.x = element_blank()) +
@@ -185,8 +169,8 @@ for (dx_name in dx_levels) {
     ))
 
   # Compute symmetric range for color scale
-  d_range <- range(dx.df_uncor$d, na.rm = TRUE)
-  sym_range <- c(-max(abs(d_range)), max(abs(d_range)))
+  s_range <- range(dx.df_uncor$case.control_resi, na.rm = TRUE)
+  sym_range <- c(-max(abs(s_range)), max(abs(s_range)))
 
   # Build plot
   dx_plt <- plot_cv_brain(df = dx.df_uncor,
@@ -234,9 +218,7 @@ dx_plt <- plot_grid(
 brain plots across dx for just full model
 
 ```{r}
-#visualizing ventricles separately
-vent_list <- c("CSF", "SUBC.Left.Lateral.Ventricle", "SUBC.Right.Lateral.Ventricle", "SUBC.3rd.Ventricle", "SUBC.4th.Ventricle")
-
+#visualizing ventricles separately (vent_list from review_setup.R)
 dx_all <- cent_test.df_uncor %>%
   filter_sensitivity() %>%
   dplyr::filter(model == "full") %>%
@@ -314,7 +296,6 @@ dx_bxplt <- ggplot(cent_df_main, aes(x=pheno, y=std_score_full, color=control)) 
 saveRDS(dx_bxplt, "figs/ggobjs/dx_totalFALSE_bxplt.rds")
 ```
 
-
 also get weighted analyses
 
 ```{r}
@@ -331,8 +312,8 @@ for (dx_name in dx_levels) {
     ))
 
   # Compute symmetric range for color scale
-  d_range <- range(dx.df_uncor$d, na.rm = TRUE)
-  sym_range <- c(-max(abs(d_range)), max(abs(d_range)))
+  s_range <- range(dx.df_uncor$case.control_resi, na.rm = TRUE)
+  sym_range <- c(-max(abs(s_range)), max(abs(s_range)))
 
   # Build plot
   dx_plt <- plot_cv_brain(df = dx.df_uncor,
@@ -393,8 +374,8 @@ for (dx_name in dx_levels) {
     ))
 
   # Compute symmetric range for color scale
-  d_range <- range(dx.df_uncor$d, na.rm = TRUE)
-  sym_range <- c(-max(abs(d_range)), max(abs(d_range)))
+  s_range <- range(dx.df_uncor$case.control_resi, na.rm = TRUE)
+  sym_range <- c(-max(abs(s_range)), max(abs(s_range)))
 
   # Build plot (CT only — no global/subcort rows)
   dx_plt <- plot_cv_brain(df = dx.df_uncor,
@@ -465,9 +446,8 @@ brain plots across dx for just full model
 
 ```{r}
 dx_all <- cent_test.df_full %>%
-  dplyr::filter(model == "full" & total == TRUE & weighted==FALSE) %>%
-  #for ct, use age2plus model
-  filter((age2plus==TRUE & pheno %in% ct_list) | (age2plus==FALSE & !(pheno %in% ct_list))) %>%
+  filter_sensitivity() %>% #main analysis models for all IDPs, incl. CT
+  dplyr::filter(model == "full" & total == TRUE) %>%
   dplyr::rename(sig_fdr = dx_sig_fdr)
 
 table(dx_all$age2plus, dx_all$pheno_cat)
@@ -498,8 +478,6 @@ weighted models
 dx_all_weighted <- cent_test.df_full %>%
   filter_sensitivity(keep = "weighted") %>%
   dplyr::filter(model == "full" & total == TRUE) %>%
-  #for ct, use age2plus model
-  #filter((age2plus==TRUE & pheno %in% ct_list) | (age2plus==FALSE & !(pheno %in% ct_list))) %>%
   dplyr::rename(sig_fdr = dx_sig_fdr)
 
 # Compute symmetric range for color scale
@@ -630,9 +608,8 @@ ggsave("figs/supplement/dx_brain_change_plt.png", dx_brain_change_plt, width=17,
 Are patients more or less likely to have extreme centiles?
 
 ```{r}
-cent_test_path <- "/mnt/isilon/bgdlab_processing/Margaret/sex_mod_pvc/dx_tests/"
 # Use Sys.glob to expand wildcard paths
-paths <- Sys.glob(file.path(cent_test_path, "*total*_extcent_fisher.csv"))
+paths <- Sys.glob(file.path(dx_test_path, "*total*_extcent_fisher.csv"))
 
 # Read all matching CSVs
 ext_cent_fish <- lapply(paths, fread)
@@ -1071,9 +1048,8 @@ plot
 
 ```{r}
 dx_all <- ext_cent_fish_df %>%
-  dplyr::filter(model == "full" & total == TRUE & weighted==FALSE) %>%
-  #for ct, use age2plus model
-  filter((age2plus==TRUE & pheno %in% ct_list) | (age2plus==FALSE & !(pheno %in% ct_list))) %>%
+  filter_sensitivity() %>% #main analysis models for all IDPs, incl. CT
+  dplyr::filter(model == "full" & total == TRUE) %>%
   mutate(dx_ext = paste(dx_tested, ext, sep="_"))
 
 # Compute symmetric range for color scale
