@@ -624,6 +624,7 @@ dx_brain_change_plt <- plot_cv_brain(df = cent_test_change_unweighted,
 ggsave("figs/supplement/dx_brain_change_plt.png", dx_brain_change_plt, width=17, height=8, dpi=300, bg = "white")
 ```
 
+###Compare with Sex Effects
 
 ##Exteremeness
 Are patients more or less likely to have extreme centiles?
