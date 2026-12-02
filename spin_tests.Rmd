@@ -1,0 +1,239 @@
+---
+title: "Spin Tests"
+output: html_document
+date: "2026-12-02"
+---
+
+Spatial permutation ("spin") tests comparing regional cortical maps (DK-68).
+Moved out of review_trajectories.Rmd; functions live in code/spin_funs.R.
+
+To test a new pair of maps: add the map as a column of `spin_maps` (one row per region),
+add a row to `comparisons`, and, if needed, a metric to `metrics`.
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+```{r}
+setwd("/mnt/isilon/bgdlab_processing/Margaret/sex_mod_pvc")
+```
+
+```{r, warning=FALSE}
+source("code/review_setup.R")
+source("code/spin_funs.R")
+```
+
+#Load Data
+
+Region-level summaries saved out by review_trajectories.Rmd
+
+```{r}
+LR.df_plot <- readRDS("./data/LR_df_plot.rds")
+dominance_df <- readRDS("./data/dominance_df.rds")
+prop_above_df <- readRDS("./data/prop_above_df.rds")
+prop_above_sigma_df <- readRDS("./data/prop_above_sigma_df.rds")
+group_final <- readRDS("./data/group_final.rds")
+group_sig_final <- readRDS("./data/group_sig_final.rds")
+```
+
+#Build Maps
+
+One row per cv_sample x pheno_cat x region; each other column is a map that can be compared.
+Main analyses only.
+
+```{r}
+regional_phenos <- c(sa_list, ct_list, vol_list)
+
+#sex-effect significance (as in LR.df_sig in review_trajectories.Rmd)
+sex_sig_df <- LR.df_plot %>%
+  dplyr::filter(total==TRUE & effect=="sex_all") %>%
+  inner_join(dominance_df %>% dplyr::select(pheno, cv_sample, any_of(sensitivity_cols))) %>%
+  filter_sensitivity() %>%
+  distinct(pheno, cv_sample, sex_sig = sig_fdr)
+
+spin_maps <- dominance_df %>%
+  filter_sensitivity() %>%
+  filter(pheno %in% regional_phenos) %>%
+  dplyr::select(pheno, cv_sample, pheno_cat,
+                cent_dom = centile_int_norm.unlog,          #integral of z-scored M-F centile diff
+                cent_dom_ratio = centile_int_norm_ratio.unlog, #integral of log(M/F)
+                sigma_dom = sigma_int_norm.unlog,           #integral of log(M/F) CV
+                cent_dom_class = dominance_norm,            #Male / Female
+                sigma_dom_class = sigma_dominance_norm) %>%
+  left_join(sex_sig_df, by = c("pheno", "cv_sample")) %>%
+  mutate(cent_dom_class_sig = if_else(sex_sig, cent_dom_class, "NS")) %>%
+  #proportion of lifespan male-dominant
+  left_join(prop_above_df %>%
+              filter_sensitivity() %>%
+              dplyr::select(pheno, cv_sample, cent_prop_male = prop_male, cent_prop_class = class),
+            by = c("pheno", "cv_sample")) %>%
+  left_join(prop_above_sigma_df %>%
+              filter_sensitivity() %>%
+              dplyr::select(pheno, cv_sample, sigma_prop_male = prop_male, sigma_prop_class = class),
+            by = c("pheno", "cv_sample")) %>%
+  #trajectory groupings
+  left_join(group_final %>%
+              filter_sensitivity() %>%
+              dplyr::select(pheno, cv_sample, cent_group, cent_parent = parent_group),
+            by = c("pheno", "cv_sample")) %>%
+  left_join(group_sig_final %>%
+              filter_sensitivity() %>%
+              dplyr::select(pheno, cv_sample, sigma_group = sig_group, sigma_parent = parent_group),
+            by = c("pheno", "cv_sample")) %>%
+  add_dk_region_cols()
+
+skim(spin_maps)
+```
+
+#Setup
+
+parcel centroids on the fsaverage sphere
+
+```{r}
+coords <- get_parc_centroids(fs_path)
+
+#check region names match
+stopifnot(all(spin_maps$region[spin_maps$hemi == "lh"] %in% rownames(coords$lh)))
+stopifnot(all(spin_maps$region[spin_maps$hemi == "rh"] %in% rownames(coords$rh)))
+
+#groups without all 68 regions (these get their own permutations)
+spin_maps %>%
+  dplyr::count(cv_sample, pheno_cat) %>%
+  filter(n != nrow(coords$lh) + nrow(coords$rh))
+```
+
+full 68-region permutations (reuses spin_perms_DK68_n10000.rds if it exists). Permutations
+for region subsets are made on demand by `spin_compare()` and cached next to it.
+
+```{r}
+perm_dir <- "."
+perm.id <- get_spin_perms(coords, nrot = 10000, cache_dir = perm_dir)
+```
+
+#Metrics
+
+Any `function(x, y)` returning one number works. Direction of the test (`alternative`):
+
+- "two.sided": either direction. Default for correlations.
+- "greater": bigger = more similar. Default for Dice, agreement and kappa.
+- "less": smaller = more similar (distances, errors).
+- "auto": one side, picked from the sign of the observed value (old `perm.sphere.p()` behaviour).
+
+Change a metric's default with its `alternative` argument (or `spin_metric(fun, alternative)` for
+your own functions), or override it for one comparison with an `alternative` column in `comparisons`.
+
+```{r}
+metrics <- list(
+  spearman = spin_metric_cor("spearman"),
+  pearson = spin_metric_cor("pearson"),
+  #overlap of regions with a given label
+  dice_male = spin_metric_dice("Male"),
+  dice_female = spin_metric_dice("Female"),
+  dice_M = spin_metric_dice("M"),
+  dice_F = spin_metric_dice("F"),
+  dice_diverging = spin_metric_dice("Diverging"),
+  dice_converging = spin_metric_dice("Converging"),
+  #e.g. test for less overlap than chance too: spin_metric_dice("Male", alternative = "two.sided")
+  #numeric maps can be thresholded inside the metric
+  dice_pos = spin_metric_dice(function(v) v > 0),
+  #all labels at once
+  dice_mean = spin_metric_dice_mean(),
+  kappa = spin_metric_kappa(),
+  #custom: mean abs. difference of z-scored maps (smaller = more similar)
+  mad_z = spin_metric(function(x, y) mean(abs(scale(x) - scale(y))), "less")
+)
+```
+
+#Comparisons
+
+```{r}
+comparisons <- tribble(
+  ~x,                 ~y,                 ~metric,
+  #is sex-dominance in trajectories associated with sex-dominance in variance?
+  "cent_dom",         "sigma_dom",        "spearman",
+  "cent_dom",         "sigma_dom",        "dice_pos",
+  "cent_dom_class",   "sigma_dom_class",  "dice_male",
+  "cent_dom_class",   "sigma_dom_class",  "dice_female",
+  "cent_dom_class",   "sigma_dom_class",  "kappa",
+  #lifespan proportions
+  "cent_prop_male",   "sigma_prop_male",  "spearman",
+  "cent_prop_class",  "sigma_prop_class", "dice_M",
+  "cent_prop_class",  "sigma_prop_class", "dice_F",
+  #trajectory groups
+  "cent_parent",      "sigma_parent",     "dice_diverging",
+  "cent_parent",      "sigma_parent",     "dice_converging",
+  "cent_parent",      "sigma_parent",     "dice_mean",
+  "cent_parent",      "sigma_parent",     "kappa"
+)
+```
+
+run spin tests within each split and phenotype type
+
+```{r}
+spin_out <- spin_compare(spin_maps, comparisons, metrics, coords,
+                         group_vars = c("cv_sample", "pheno_cat"),
+                         nrot = 10000, perm_dir = perm_dir, keep_null = TRUE)
+
+spin_out %>%
+  dplyr::select(!null) %>%
+  mutate(sig = p_spin < 0.05,
+         sig_fdr = p_adj < 0.05) %>%
+  arrange(x, y, metric, cv_sample, pheno_cat)
+
+saveRDS(spin_out %>% dplyr::select(!null), "./data/spin_results.rds")
+```
+
+null distributions
+
+```{r, fig.height=14, fig.width=9}
+spin_out %>%
+  filter(cv_sample == "A") %>%
+  plot_spin_null(facet_cols = "pheno_cat")
+```
+
+#Across Maps
+
+Maps from different phenotype types or splits: put them side by side as columns.
+
+```{r}
+#does centile sex-dominance line up across CT, SA and volume?
+cross_cat_maps <- spin_maps %>%
+  dplyr::select(cv_sample, pheno_cat, hemi, region, cent_dom) %>%
+  mutate(pheno_cat = make.names(pheno_cat)) %>%
+  pivot_wider(names_from = pheno_cat, values_from = cent_dom)
+
+cross_cat_out <- spin_compare(cross_cat_maps,
+                              tribble(~x,             ~y,              ~metric,
+                                      "Regional.CT",  "Regional.SA",   "spearman",
+                                      "Regional.CT",  "Regional.Vol",  "spearman",
+                                      "Regional.SA",  "Regional.Vol",  "spearman"),
+                              metrics, coords, group_vars = "cv_sample", perm_dir = perm_dir)
+cross_cat_out
+
+#replication of the centile dominance map across splits
+cross_split_maps <- spin_maps %>%
+  dplyr::select(cv_sample, pheno_cat, hemi, region, cent_dom) %>%
+  pivot_wider(names_from = cv_sample, values_from = cent_dom, names_prefix = "split_")
+
+cross_split_out <- spin_compare(cross_split_maps,
+                                tribble(~x, ~y, ~metric, "split_A", "split_B", "spearman"),
+                                metrics, coords, group_vars = "pheno_cat", perm_dir = perm_dir)
+cross_split_out
+```
+
+#Check
+
+`spin_test()` with `alternative = "auto"` should reproduce `perm.sphere.p()` (it differs only on
+exact ties). The default two-sided p is about double.
+
+```{r, eval=FALSE}
+chk <- spin_maps %>%
+  filter(cv_sample == "A", pheno_cat == "Regional CT") %>%
+  arrange(hemi, if_else(hemi == "lh", match(region, rownames(coords$lh)),
+                        match(region, rownames(coords$rh))))
+stopifnot(nrow(chk) == nrow(perm.id))
+
+perm.sphere.p(chk$cent_dom, chk$sigma_dom, perm.id, corr.type = "spearman")
+spin_test(chk$cent_dom, chk$sigma_dom, perm.id, spin_metric_cor("spearman", alternative = "auto"))$p_spin
+spin_test(chk$cent_dom, chk$sigma_dom, perm.id, spin_metric_cor("spearman"))$p_spin
+```
