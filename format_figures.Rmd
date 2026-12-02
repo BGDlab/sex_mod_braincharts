@@ -411,7 +411,7 @@ ggsave("figs/fig3.png", med_plt, width=16, height=8.5, dpi=300, bg = "white")
 
 ```{r}
 #brain plot
-dx_brain_plt <- readRDS("figs/ggobjs/dx_brain_plt.rds")
+dx_brain_plt <- readRDS("figs/ggobjs/dx_totalFALSE_brain_plt.rds")
 
 #global pheno boxplots
 dx_bxplt <- readRDS("figs/ggobjs/dx_bxplt.rds")

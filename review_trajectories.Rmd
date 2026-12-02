@@ -196,33 +196,6 @@ sig_dominance_df <- dominance_plt_df %>%
 thresholding for sensitivity
 
 ```{r}
-#just stick with main analyses
-main_sig_dominance <- sig_dominance_df %>%
-  filter_sensitivity()
-
-#z-score normalization
-ggplot(main_sig_dominance) +
-  geom_histogram(aes(x=centile_int_norm.unlog, fill=dominance_norm))
-
-ggplot(main_sig_dominance) +
-  geom_histogram(aes(x=abs(centile_int_norm.unlog/36525), fill=dominance_norm), position="identity", alpha=.4, bins=50)
-
-main_sig_dominance %>%
-  mutate(pseudo_d = abs(centile_int_norm.unlog/36525)) %>%
-  group_by(dominance_norm) %>%
-  summarise(no_threshold = n(),
-            thresh_0.01 = sum(pseudo_d >= 0.01),
-            thresh_0.05 = sum(pseudo_d >= 0.05),
-            thresh_0.1 = sum(pseudo_d >= 0.1),
-            thresh_0.2 = sum(pseudo_d >= 0.2)) %>%
-  pivot_longer(-dominance_norm, names_to = "threshold", values_to = "n") %>%
-  pivot_wider(names_from = dominance_norm, values_from = n) %>%
-  mutate(
-    male_female_ratio = Male / Female,
-    prop_male = Male / (Male + Female)
-  )
-```
-```{r}
 #plot 
 pseudo_d_df <- sig_dominance_df %>%
   mutate(pseudo_d = abs(centile_int_norm.unlog / 36525),
@@ -270,7 +243,7 @@ dominance_bar_plt <- ggplot(prop_df, aes(x = threshold, y = prop, fill = sex)) +
                      expand = expansion(mult = c(0, 0.06))) +
   coord_cartesian(clip = "off") +
   facet_wrap(~ cv_sample, ncol = 1, scales = "free_x") +
-  labs(x = "Average Sex Difference (Std.)", y = "Relative Proportion of IDPs", fill = "Sex") +
+  labs(x = "Average Absolute Sex Difference (Std.)", y = "Relative Proportion of IDPs", fill = "Sex") +
   theme_classic() +
   theme(strip.background = element_blank(),
         panel.grid.major = element_line(colour = "grey90", linewidth = 0.5))
@@ -358,7 +331,7 @@ dominance_bar_plt <- ggplot(prop_df, aes(x = threshold, y = prop, fill = sex)) +
                      expand = expansion(mult = c(0, 0.06))) +
   coord_cartesian(clip = "off") +
   facet_wrap(~ cv_sample, ncol = 1, scales = "free_x") +
-  labs(x = "Average Sex Difference (Std.)", y = "Relative Proportion of IDPs", fill = "Sex") +
+  labs(x = "Average Absolute Sex Difference (Std.)", y = "Relative Proportion of IDPs", fill = "Sex") +
   theme_classic() +
   theme(strip.background = element_blank(),
         panel.grid.major = element_line(colour = "grey90", linewidth = 0.5))
@@ -413,7 +386,7 @@ dominance_bar_plt <- ggplot(prop_df, aes(x = threshold, y = prop, fill = sex)) +
                      expand = expansion(mult = c(0, 0.06))) +
   coord_cartesian(clip = "off") +
   facet_wrap(~ cv_sample, ncol = 1, scales = "free_x") +
-  labs(x = "Average Sex Difference (Std.)", y = "Relative Proportion of IDPs", fill = "Sex") +
+  labs(x = "Average Absolute Sex Difference (Std.)", y = "Relative Proportion of IDPs", fill = "Sex") +
   theme_classic() +
   theme(strip.background = element_blank(),
         panel.grid.major = element_line(colour = "grey90", linewidth = 0.5))
@@ -466,7 +439,7 @@ dominance_bar_plt <- ggplot(prop_df, aes(x = threshold, y = prop, fill = sex)) +
                      expand = expansion(mult = c(0, 0.06))) +
   coord_cartesian(clip = "off") +
   facet_wrap(~ cv_sample, ncol = 1, scales = "free_x") +
-  labs(x = "Average Sex Difference (Std.)", y = "Relative Proportion of IDPs", fill = "Sex") +
+  labs(x = "Average Absolute Sex Difference (Std.)", y = "Relative Proportion of IDPs", fill = "Sex") +
   theme_classic() +
   theme(strip.background = element_blank(),
         panel.grid.major = element_line(colour = "grey90", linewidth = 0.5))
@@ -1035,75 +1008,6 @@ endpoint_df %>%
   mutate(diverging_ratio = n_diverging / n_converging)
 ```
 
-
-##Sigma
-
-###Convergence vs Divergence
-*Do sex-differences in variance (sigma) tend to increase, decrease, or remain constant across the lifespan?*
-
-**Method 1: Slope-based**
-Slope of abs(diff) ~ age
-
-```{r}
-sigma_slope_df <- sexdiffs_tbv_all %>%
-  mutate(abs_cv_diff = abs(logcv_M_div_F),
-         age_yrs = (age_days - 280) / 365.25) %>%
-  group_by(weighted, age2plus, runnerup, cv_sample, pheno) %>%
-  arrange(age_yrs, .by_group = TRUE) %>%
-  #days each grid point covers, so every day of life counts equally
-  mutate(day_wt = c(diff(age_days), last(diff(age_days)))) %>%
-  reframe(broom::tidy(lm(abs_cv_diff ~ age_yrs, weights = day_wt), conf.int = TRUE)) %>%
-  filter(term == "age_yrs") %>%
-  mutate(overall_trajectory = ifelse(estimate < 0, "converging", "diverging"))
-
-sigma_slope_df %>%
-  group_by(weighted, age2plus, runnerup, cv_sample) %>%
-   summarise(n_diverging  = sum(overall_trajectory == "diverging"),
-            n_converging = sum(overall_trajectory == "converging"),
-            n_tested     = n()) %>%
-  mutate(diverging_ratio = n_diverging / n_converging)
-
-sigma_slope_df %>%
-  mutate(weighted = ifelse(weighted == TRUE, "weighted", "unweighted"),
-         age2plus = ifelse(age2plus == TRUE, "ages 2+", "lifespan"),
-         runnerup = ifelse(runnerup == TRUE, "2nd-best fit", "best fit")) %>%
-ggplot() +
-  geom_histogram(aes(x=estimate, fill=overall_trajectory), alpha=0.5, position="identity", bins=50) +
-  facet_grid(cv_sample ~ weighted + age2plus + runnerup) +
-  theme_bw()
-```
-
-**Method 2: Endpoint-based**
-
-```{r}
-sigma_endpoint_df <- sexdiffs_tbv_all %>%
-  filter(age2plus == FALSE) %>%
-  mutate(abs_cv_diff = abs(logcv_M_div_F),
-         age_yrs = (age_days - 280) / 365.25) %>%
-  group_by(weighted, runnerup, cv_sample, pheno) %>%
-  arrange(age_yrs, .by_group = TRUE) %>%
-  reframe(min_age_yrs = min(age_yrs),
-          max_age_yrs = max(age_yrs),
-          lower = limits$lower,
-          upper = limits$upper,
-          change = mapply(endpoint_change, lower = limits$lower, upper = limits$upper,
-                          MoreArgs = list(age = age_yrs, y = abs_cv_diff))) %>%
-  mutate(overall_trajectory = ifelse(change <0 ,"converging", "diverging")) %>%
-  unite(range_tested, c(lower, upper))
-
-range(sigma_endpoint_df$min_age_yrs)
-range(sigma_endpoint_df$max_age_yrs)
-
-sigma_endpoint_df %>%
-  filter(!is.na(overall_trajectory)) %>%
-  group_by(weighted, runnerup, cv_sample, range_tested) %>%
-  summarise(n_diverging  = sum(overall_trajectory == "diverging"),
-            n_converging = sum(overall_trajectory == "converging"),
-            n_tested     = n()) %>%
-  mutate(diverging_ratio = n_diverging / n_converging)
-```
-
-
 grouping by M vs F, converging vs diverging
 
 ```{r}
@@ -1343,7 +1247,7 @@ bottom_group_legend <- get_legend(
   )
 ```
 
-Plot group outputs for each value of weighted==T/F
+Plot group outputs across sensitivity analyses
 
 ```{r}
 for (w in c("main", "weighted", "runnerup")) {
@@ -1459,6 +1363,35 @@ for (w in c("main", "weighted", "runnerup")) {
 }
 ```
 
+simple plot for presentations
+
+```{r}
+barplt_simple <- group_final %>%
+  filter_sensitivity() %>%
+  filter(cv_sample=="B") %>%
+  mutate(parent_group = factor(case_when(
+      cent_group == "NS" ~ "Stable",
+      cent_group == "F_diverging" | cent_group == "M_diverging" ~ "Diverging",
+      cent_group == "F_converging" | cent_group == "M_converging" ~ "Converging",
+      cent_group == "M_to_F" | cent_group == "F_to_M" ~ "Switch",
+      TRUE ~ str_to_title(cent_group)
+    ), levels = c("Diverging", "Converging", "Switch", "Stable", "Complex"),
+       ordered = TRUE)
+  ) %>%
+  dplyr::count(parent_group, cent_group) %>%
+  mutate(pct = n / sum(n)) %>%
+  ungroup() %>%
+  ggplot() +
+  geom_bar(aes(x=parent_group, y=pct, fill=cent_group), stat="identity") +
+  #facet_wrap(~pheno_cat, nrow=1) +
+  scale_y_continuous(labels=scales::percent) +
+  group_fill_scale +
+  guides(x = guide_axis(angle = 45)) +
+  labs(y="Percentage") +
+  theme_linedraw() +
+  theme(axis.title.x = element_blank(), legend.position = "none")
+ggsave("./figs/pres/simple_grp_barplot.png", barplt_simple, dpi=600, height=7, width=5, bg = "white")
+```
 
 ```{r}
 #just plot B
@@ -1518,8 +1451,8 @@ group_traj_plt_B <- group_traj_final %>%
   arrange(pheno, age_days) %>%
   ggplot(aes(x=age_days, y=centile_M_minus_F_agez, color=cent_group)) +
   geom_hline(yintercept = 0, linetype='dashed', color='grey20') +
-  #geom_line(aes(group=pheno), alpha=.2) +
-  facet_wrap(~parent_group, nrow=3) +
+  geom_line(aes(group=pheno), alpha=.2) +
+  facet_wrap(~parent_group, nrow=1) +
   geom_smooth(method = "gam", se=FALSE) +
   group_color_scale +
   reformat_x(group_traj_final$age_days) +
@@ -1527,6 +1460,73 @@ group_traj_plt_B <- group_traj_final %>%
   theme(legend.position="none") +
   labs(y="Scaled Median Sex Difference")
 saveRDS(group_traj_plt_B, "figs/ggobjs/cent_groups_traj_B.rds")
+```
+
+##Sigma
+
+###Convergence vs Divergence
+*Do sex-differences in variance (sigma) tend to increase, decrease, or remain constant across the lifespan?*
+
+**Method 1: Slope-based**
+Slope of abs(diff) ~ age
+
+```{r}
+sigma_slope_df <- sexdiffs_tbv_all %>%
+  mutate(abs_cv_diff = abs(logcv_M_div_F),
+         age_yrs = (age_days - 280) / 365.25) %>%
+  group_by(weighted, age2plus, runnerup, cv_sample, pheno) %>%
+  arrange(age_yrs, .by_group = TRUE) %>%
+  #days each grid point covers, so every day of life counts equally
+  mutate(day_wt = c(diff(age_days), last(diff(age_days)))) %>%
+  reframe(broom::tidy(lm(abs_cv_diff ~ age_yrs, weights = day_wt), conf.int = TRUE)) %>%
+  filter(term == "age_yrs") %>%
+  mutate(overall_trajectory = ifelse(estimate < 0, "converging", "diverging"))
+
+sigma_slope_df %>%
+  group_by(weighted, age2plus, runnerup, cv_sample) %>%
+   summarise(n_diverging  = sum(overall_trajectory == "diverging"),
+            n_converging = sum(overall_trajectory == "converging"),
+            n_tested     = n()) %>%
+  mutate(diverging_ratio = n_diverging / n_converging)
+
+sigma_slope_df %>%
+  mutate(weighted = ifelse(weighted == TRUE, "weighted", "unweighted"),
+         age2plus = ifelse(age2plus == TRUE, "ages 2+", "lifespan"),
+         runnerup = ifelse(runnerup == TRUE, "2nd-best fit", "best fit")) %>%
+ggplot() +
+  geom_histogram(aes(x=estimate, fill=overall_trajectory), alpha=0.5, position="identity", bins=50) +
+  facet_grid(cv_sample ~ weighted + age2plus + runnerup) +
+  theme_bw()
+```
+
+**Method 2: Endpoint-based**
+
+```{r}
+sigma_endpoint_df <- sexdiffs_tbv_all %>%
+  filter(age2plus == FALSE) %>%
+  mutate(abs_cv_diff = abs(logcv_M_div_F),
+         age_yrs = (age_days - 280) / 365.25) %>%
+  group_by(weighted, runnerup, cv_sample, pheno) %>%
+  arrange(age_yrs, .by_group = TRUE) %>%
+  reframe(min_age_yrs = min(age_yrs),
+          max_age_yrs = max(age_yrs),
+          lower = limits$lower,
+          upper = limits$upper,
+          change = mapply(endpoint_change, lower = limits$lower, upper = limits$upper,
+                          MoreArgs = list(age = age_yrs, y = abs_cv_diff))) %>%
+  mutate(overall_trajectory = ifelse(change <0 ,"converging", "diverging")) %>%
+  unite(range_tested, c(lower, upper))
+
+range(sigma_endpoint_df$min_age_yrs)
+range(sigma_endpoint_df$max_age_yrs)
+
+sigma_endpoint_df %>%
+  filter(!is.na(overall_trajectory)) %>%
+  group_by(weighted, runnerup, cv_sample, range_tested) %>%
+  summarise(n_diverging  = sum(overall_trajectory == "diverging"),
+            n_converging = sum(overall_trajectory == "converging"),
+            n_tested     = n()) %>%
+  mutate(diverging_ratio = n_diverging / n_converging)
 ```
 
 

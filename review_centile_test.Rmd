@@ -16,7 +16,7 @@ source("code/review_setup.R")
 ```{r, warning=FALSE}
 #review_setup.R loads shared packages, pheno lists, vent_list, filter_sensitivity() & plot_cv_brain()
 #only load extras used in this notebook
-pacman::p_load(ggpubr, EnvStats, binom)
+pacman::p_load(ggpubr, EnvStats, binom,ggridges)
 
 #just looking at non-TBV-corrected results for now
 dx_test_path <- "/mnt/isilon/bgdlab_processing/Margaret/sex_mod_pvc/dx_tests"
@@ -416,6 +416,35 @@ for (dx_name in dx_levels) {
 }
 ```
 
+additional brain plt
+
+```{r}
+dx_all <- cent_test.df_full %>%
+  filter_sensitivity() %>% #main analysis models for all IDPs, incl. CT
+  dplyr::filter(model == "full" & total == FALSE) %>%
+  dplyr::rename(sig_fdr = dx_sig_fdr)
+
+table(dx_all$age2plus, dx_all$pheno_cat)
+
+# Compute symmetric range for color scale
+range(dx_all$case.control_resi, na.rm = TRUE)
+sym_range <- c(-.5, .5)
+
+dx_brain_plt_tmp <- plot_cv_brain(df = dx_all, 
+                          fill_var = case.control_resi, 
+                          fill_name = "S", 
+                          fill_color = "ggthemes::Gold-Purple Diverging", 
+                          fill_limits = sym_range,
+                          facet_var= "dx_tested",
+                          return_plt = TRUE, 
+                          include_global = TRUE,
+                          keep_levels = TRUE,
+                          direction = -1,
+                          rel_widths = c(6,.5))
+
+ggsave("figs/pres/dx_totalFALSE_brain_plt.png", dx_brain_plt_tmp, width=17, height=8, dpi=300, bg = "white")
+```
+
 ###Total-Size Corrected
 
 save csv with size corrected and uncorrected results
@@ -524,7 +553,7 @@ cent_test_change <- cent_test.df_uncor %>%
 table(cent_test_change$sig_mod)
 
 cent_disagree_plt <- cent_test_change %>%
-  filter(sig_mod != "both" & weighted==FALSE) %>%
+  filter(sig_mod != "both" & weighted == FALSE) %>%
   ggplot() +
     geom_bar(aes(x=pheno_cat, fill=sig_mod)) +
     scale_fill_manual(labels = c("full" = "Sex-Moderated", "null" = "Sex-Intercept Only"),
@@ -538,6 +567,7 @@ saveRDS(cent_disagree_plt, "figs/ggobjs/cent_disagree_bar_plt.rds")
 
 #compare with weighted
 cent_disagree_plt_supp <- cent_test_change %>%
+  filter_sensitivity() %>%
   filter(sig_mod != "both") %>%
   ggplot() +
     geom_bar(aes(x=pheno_cat, fill=sig_mod)) +
@@ -602,7 +632,56 @@ dx_brain_change_plt <- plot_cv_brain(df = cent_test_change_unweighted,
 ggsave("figs/supplement/dx_brain_change_plt.png", dx_brain_change_plt, width=17, height=8, dpi=300, bg = "white")
 ```
 
-###Compare with Sex Effects
+do effect sizes change?
+
+```{r}
+resi_diff_df <- cent_test.df_uncor %>%
+  filter_sensitivity() %>%
+  filter(total==FALSE) %>%
+  select(pheno, model, dx_tested, pheno_cat, dx_sig_fdr, case.control_resi) %>%
+  pivot_wider(id_cols = c(pheno, dx_tested, pheno_cat), names_from = model, values_from = c(dx_sig_fdr, case.control_resi)) %>%
+  #filter(dx_sig_fdr_full==TRUE & dx_sig_fdr_null==TRUE) %>%
+  mutate(resi_diff = case.control_resi_full - case.control_resi_null)
+
+ggplot(resi_diff_df) +
+  geom_density_ridges(aes(x=resi_diff, y=dx_tested), alpha=.5)
+
+resi_diff_df %>%
+  filter(dx_sig_fdr_full == FALSE & dx_sig_fdr_null==TRUE) %>%
+  arrange(desc(abs(resi_diff)))
+
+ridge_df <- cent_test.df_uncor %>%
+  filter_sensitivity() %>%
+  filter(total == FALSE, model %in% c("full", "null")) %>%
+  mutate(abs_resi = abs(case.control_resi))
+
+# paired Wilcoxon signed-rank per dx: full vs null, paired on pheno
+wilcox_df <- ridge_df %>%
+  select(dx_tested, pheno, model, abs_resi) %>%
+  tidyr::pivot_wider(names_from = model, values_from = abs_resi) %>%
+  filter(!is.na(full), !is.na(null)) %>%            # keep phenos that converged in both
+  group_by(dx_tested) %>%
+  summarise(
+    n_pairs = n(),
+    V       = unname(wilcox.test(full, null, paired = TRUE, exact = FALSE)$statistic),
+    p       = wilcox.test(full, null, paired = TRUE, exact = FALSE)$p.value,
+    med_diff = median(full - null),
+    .groups = "drop"
+  ) %>%
+  mutate(p_fdr = p.adjust(p, method = "bonferroni"),
+         label = sprintf("diff=%.4f, p[FDR]=%s", med_diff, format.pval(p_fdr, digits = 2, eps = 1e-3)))
+
+wilcox_df
+
+ridge_df %>%
+  ggplot() +
+  geom_density_ridges(aes(x = abs_resi, y = dx_tested, fill = model),
+                      alpha = .5, rel_min_height = 0.005, from = 0) +
+  geom_text(data = wilcox_df,
+            aes(x = max(ridge_df$case.control_resi, na.rm = TRUE), y = dx_tested, label = label),
+            hjust = 1, vjust = -0.6, size = 3, inherit.aes = FALSE)
+```
+
 
 ##Exteremeness
 Are patients more or less likely to have extreme centiles?

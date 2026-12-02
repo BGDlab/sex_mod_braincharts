@@ -204,6 +204,13 @@ ct_sum <- LR.df_plot %>%
 ct_sum
 ```
 
+find NS size-corrected sex effects
+```{r}
+LR.df_plot %>%
+  filter_sensitivity() %>%
+  filter(effect=="sex_all" & total==TRUE & sig_fdr==FALSE)
+```
+
 #Non-Corrected Model
 
 ```{r}
