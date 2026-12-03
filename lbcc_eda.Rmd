@@ -557,15 +557,18 @@ samp_A$sample <- "A"
 samp_B$sample <- "B"
 full_df <- rbind(samp_A, samp_B)
 
+#density on count scale (participants per year of age) so sexes & splits are directly comparable
 samp_plt <- full_df %>%
   mutate(Sex = ifelse(sexMale==1, "Male", "Female"),
-         age_yrs = (age_days-280)/365.25) %>%
-  ggplot(aes(x=sample, y=age_yrs, color=Sex))+
-  geom_rain(alpha=.4) +
-  scale_color_manual(values=c('Female' = "#c05f0d", 'Male' = "#38688D"))+
+         age_yrs = (age_days-280)/365.25,
+         sample = paste("Split-Half", sample)) %>%
+  ggplot(aes(x = age_yrs, fill = Sex, color = Sex)) +
+  geom_density(aes(y = after_stat(count)), alpha = 0.3, position = "identity") +
+  scale_color_manual(values=c('Female' = "#c05f0d", 'Male' = "#38688D")) +
+  scale_fill_manual(values=c('Female' = "#c05f0d", 'Male' = "#38688D")) +
+  facet_grid(rows = vars(sample)) +
   theme_linedraw() +
-  labs(color = "Sex", y="Age (years)", x="Split-Half") +
-  coord_flip()
+  labs(x = "Age (years)", y = "Participants per year of age", fill = "Sex", color = "Sex")
 ggsave("figs/supplement/cv_samples.png", samp_plt, width=7, height=4)
 
 #confirm correct sites
