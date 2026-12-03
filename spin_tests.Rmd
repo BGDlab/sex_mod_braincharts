@@ -221,7 +221,7 @@ dx_age_check <- purrr::map_dfr(dx_levels, function(dx) {
 dx_age_check
 ```
 
-sex difference at each dx's median case age, per region and split. `approx(rule = 1)` gives NA if
+sex differences at each dx's median case age, per region and split. `approx(rule = 1)` gives NA if
 the age is outside a pheno's modelled range; `spin_compare()` drops NA regions.
 
 ```{r}
@@ -229,27 +229,38 @@ traj <- readRDS("./data/all_traj.rds") %>%
   filter_sensitivity() %>%
   filter(pheno %in% regional_phenos)
 
+#value of traj column `col` for one pheno x split, interpolated at `age`
+traj_at_age <- function(col, ph, cv, age) {
+  t <- traj[traj$pheno == ph & traj$cv_sample == cv, ]
+  approx(t$age_days, t[[col]], xout = age, rule = 1)$y
+}
+
 sexdiff_at_age <- tidyr::expand_grid(distinct(traj, pheno, cv_sample), dx_age) %>%
   rowwise() %>%
-  mutate(sexdiff_at_age = {
-    t <- traj[traj$pheno == pheno & traj$cv_sample == cv_sample, ]
-    approx(t$age_days, t$centile_M_minus_F_agez, xout = median_age_days, rule = 1)$y
-  }) %>%
+  mutate(sexdiff_at_age   = traj_at_age("centile_M_minus_F_agez", pheno, cv_sample, median_age_days),
+         sigmadiff_at_age = traj_at_age("logcv_M_div_F",          pheno, cv_sample, median_age_days)) %>%
   ungroup() %>%
-  dplyr::select(pheno, cv_sample, dx_tested, sexdiff_at_age)
+  dplyr::select(pheno, cv_sample, dx_tested, sexdiff_at_age, sigmadiff_at_age)
 
 #NAs (median age outside modelled range) per dx
-sexdiff_at_age %>% group_by(dx_tested) %>% summarise(n_na = sum(is.na(sexdiff_at_age)))
+sexdiff_at_age %>% group_by(dx_tested) %>%
+  summarise(n_na_cent = sum(is.na(sexdiff_at_age)), 
+            n_na_sigma = sum(is.na(sigmadiff_at_age)))
 
-#spot-check one pheno x split: the point should sit on the curve
+#spot-check one pheno x split: the points should sit on the curves
 chk_pheno <- regional_phenos[1]
-ggplot(traj %>% filter(pheno == chk_pheno, cv_sample == "A"),
-       aes(x = age_days, y = centile_M_minus_F_agez)) +
+chk_traj <- traj %>% filter(pheno == chk_pheno, cv_sample == "A") %>%
+  dplyr::select(age_days, sexdiff_at_age = centile_M_minus_F_agez, sigmadiff_at_age = logcv_M_div_F) %>%
+  tidyr::pivot_longer(-age_days, names_to = "measure")
+chk_pts <- sexdiff_at_age %>% filter(pheno == chk_pheno, cv_sample == "A") %>%
+  left_join(dx_age, by = "dx_tested") %>%
+  dplyr::select(dx_tested, median_age_days, sexdiff_at_age, sigmadiff_at_age) %>%
+  tidyr::pivot_longer(c(sexdiff_at_age, sigmadiff_at_age), names_to = "measure")
+ggplot(chk_traj, aes(x = age_days, y = value)) +
   geom_line() +
-  geom_point(data = sexdiff_at_age %>% filter(pheno == chk_pheno, cv_sample == "A") %>%
-               left_join(dx_age, by = "dx_tested"),
-             aes(x = median_age_days, y = sexdiff_at_age, color = dx_tested, shape = dx_tested), size=3) +
-  labs(title = paste(chk_pheno, "(split A)"), x = "age (days)", y = "centile_M_minus_F_agez")
+  geom_point(data = chk_pts, aes(x = median_age_days, color = dx_tested, shape=dx_tested), size=3) +
+  facet_wrap(~measure, scales = "free_y") +
+  labs(title = paste(chk_pheno, "(split A)"), x = "age (days)", y = NULL)
 ```
 
 add to the case-control maps and test:
@@ -258,6 +269,8 @@ add to the case-control maps and test:
   (positive = disease regions more male-biased at that age).
 - Spearman between |d| and the sex difference at the case age across all regions, no thresholds
   (positive = larger case-control effects, either direction, where males are larger at that age).
+- the same two tests with `sigmadiff_at_age` (log M/F CV at the case age): positive = disease
+  regions / larger |d| where males are more variable at that age.
 
 ```{r}
 cc_age_maps <- cc_maps %>%
@@ -265,9 +278,11 @@ cc_age_maps <- cc_maps %>%
   mutate(abs_d = abs(d))
 
 cc_metrics$spearman <- spin_metric_cor("spearman")
-cc_age_comparisons <- tribble(~x,       ~y,               ~metric,
-                              "dx_sig", "sexdiff_at_age", "dom_diff",
-                              "abs_d",  "sexdiff_at_age", "spearman")
+cc_age_comparisons <- tribble(~x,       ~y,                 ~metric,
+                              "dx_sig", "sexdiff_at_age",   "dom_diff",
+                              "abs_d",  "sexdiff_at_age",   "spearman",
+                              "dx_sig", "sigmadiff_at_age", "dom_diff",
+                              "abs_d",  "sigmadiff_at_age", "spearman")
 
 cc_age_spin <- spin_compare(cc_age_maps, cc_age_comparisons, cc_metrics, coords,
                             group_vars = c("dx_tested", "cv_sample", "pheno_cat"),
@@ -281,7 +296,12 @@ cc_age_out <- cc_age_spin %>%
 table(cc_age_out$sig_fdr)
 
 cc_age_out %>% 
-  filter(p_spin < 0.05)
+  filter(y == "sexdiff_at_age" & p_spin < 0.05) %>%
+  select(dx_tested, cv_sample, pheno_cat, metric, obs, lean)
+
+cc_age_out %>% 
+  filter(y == "sigmadiff_at_age" & p_spin < 0.05) %>%
+  select(dx_tested, cv_sample, pheno_cat, metric, obs, lean)
 ```
 
 #Check
