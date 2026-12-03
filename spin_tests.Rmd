@@ -28,12 +28,10 @@ source("code/spin_funs.R")
 Region-level summaries saved out by review_trajectories.Rmd
 
 ```{r}
-LR.df_plot <- readRDS("./data/LR_df_plot.rds")
-dominance_df <- readRDS("./data/dominance_df.rds")
-prop_above_df <- readRDS("./data/prop_above_df.rds")
-prop_above_sigma_df <- readRDS("./data/prop_above_sigma_df.rds")
-group_final <- readRDS("./data/group_final.rds")
-group_sig_final <- readRDS("./data/group_sig_final.rds")
+LR.df_plot <- readRDS("./data/LR_df_plot.rds") %>% filter_sensitivity()
+dominance_df <- readRDS("./data/dominance_df.rds") %>% filter_sensitivity()
+group_final <- readRDS("./data/group_final.rds") %>% filter_sensitivity()
+group_sig_final <- readRDS("./data/group_sig_final.rds") %>% filter_sensitivity()
 ```
 
 #Build Maps
@@ -47,39 +45,29 @@ regional_phenos <- c(sa_list, ct_list, vol_list)
 #sex-effect significance (as in LR.df_sig in review_trajectories.Rmd)
 sex_sig_df <- LR.df_plot %>%
   dplyr::filter(total==TRUE & effect=="sex_all") %>%
-  inner_join(dominance_df %>% dplyr::select(pheno, cv_sample, any_of(sensitivity_cols))) %>%
-  filter_sensitivity() %>%
+  inner_join(dominance_df %>% dplyr::select(pheno, cv_sample)) %>%
   distinct(pheno, cv_sample, sex_sig = sig_fdr)
 
 spin_maps <- dominance_df %>%
-  filter_sensitivity() %>%
   filter(pheno %in% regional_phenos) %>%
   dplyr::select(pheno, cv_sample, pheno_cat,
                 cent_dom = centile_int_norm.unlog,          #integral of z-scored M-F centile diff
-                cent_dom_ratio = centile_int_norm_ratio.unlog, #integral of log(M/F)
                 sigma_dom = sigma_int_norm.unlog,           #integral of log(M/F) CV
-                cent_dom_class = dominance_norm,            #Male / Female
+                cent_dom_class = dominance_norm,            #Male / Female binarized
                 sigma_dom_class = sigma_dominance_norm) %>%
-  left_join(sex_sig_df, by = c("pheno", "cv_sample")) %>%
-  mutate(cent_dom_class_sig = if_else(sex_sig, cent_dom_class, "NS")) %>%
-  #proportion of lifespan male-dominant
-  left_join(prop_above_df %>%
-              filter_sensitivity() %>%
-              dplyr::select(pheno, cv_sample, cent_prop_male = prop_male, cent_prop_class = class),
-            by = c("pheno", "cv_sample")) %>%
-  left_join(prop_above_sigma_df %>%
-              filter_sensitivity() %>%
-              dplyr::select(pheno, cv_sample, sigma_prop_male = prop_male, sigma_prop_class = class),
-            by = c("pheno", "cv_sample")) %>%
-  #trajectory groupings
-  left_join(group_final %>%
-              filter_sensitivity() %>%
-              dplyr::select(pheno, cv_sample, cent_group, cent_parent = parent_group),
-            by = c("pheno", "cv_sample")) %>%
-  left_join(group_sig_final %>%
-              filter_sensitivity() %>%
-              dplyr::select(pheno, cv_sample, sigma_group = sig_group, sigma_parent = parent_group),
-            by = c("pheno", "cv_sample")) %>%
+  #add significance info
+  left_join(sex_sig_df, by = c("pheno", "cv_sample")) %>% 
+  mutate(cent_dom_class_sig = if_else(sex_sig, cent_dom_class, "NS"),
+         sigma_dom_class_sig = if_else(sex_sig, sigma_dom_class, "NS")) %>%
+  #groupings
+  # left_join(group_final %>%
+  #             filter_sensitivity() %>%
+  #             dplyr::select(pheno, cv_sample, cent_group, cent_parent = parent_group),
+  #           by = c("pheno", "cv_sample")) %>%
+  # left_join(group_sig_final %>%
+  #             filter_sensitivity() %>%
+  #             dplyr::select(pheno, cv_sample, sigma_group = sig_group, sigma_parent = parent_group),
+  #           by = c("pheno", "cv_sample")) %>%
   add_dk_region_cols()
 
 skim(spin_maps)
@@ -144,82 +132,117 @@ metrics <- list(
 )
 ```
 
-#Comparisons
+#Median Sex Bias v Variability Sex Bias
 
 ```{r}
-comparisons <- tribble(
-  ~x,                 ~y,                 ~metric,
-  #is sex-dominance in trajectories associated with sex-dominance in variance?
-  "cent_dom",         "sigma_dom",        "spearman",
-  "cent_dom",         "sigma_dom",        "dice_pos",
-  "cent_dom_class",   "sigma_dom_class",  "dice_male",
-  "cent_dom_class",   "sigma_dom_class",  "dice_female",
-  "cent_dom_class",   "sigma_dom_class",  "kappa",
-  #lifespan proportions
-  "cent_prop_male",   "sigma_prop_male",  "spearman",
-  "cent_prop_class",  "sigma_prop_class", "dice_M",
-  "cent_prop_class",  "sigma_prop_class", "dice_F",
-  #trajectory groups
-  "cent_parent",      "sigma_parent",     "dice_diverging",
-  "cent_parent",      "sigma_parent",     "dice_converging",
-  "cent_parent",      "sigma_parent",     "dice_mean",
-  "cent_parent",      "sigma_parent",     "kappa"
+spin_cent_sigma <- spin_compare(
+  spin_maps,
+  comparisons = tibble(x = "cent_dom", y = "sigma_dom", metric = "spearman"),
+  metrics     = list(spearman = spin_metric_cor("spearman")),
+  coords      = coords,
+  group_vars  = c("cv_sample", "pheno_cat"),
+  perm_dir    = perm_dir,
+  keep_null = TRUE
 )
-```
+spin_cent_sigma
 
-run spin tests within each split and phenotype type
-
-```{r}
-spin_out <- spin_compare(spin_maps, comparisons, metrics, coords,
-                         group_vars = c("cv_sample", "pheno_cat"),
-                         nrot = 10000, perm_dir = perm_dir, keep_null = TRUE)
-
-spin_out %>%
-  dplyr::select(!null) %>%
-  mutate(sig = p_spin < 0.05,
-         sig_fdr = p_adj < 0.05) %>%
-  arrange(x, y, metric, cv_sample, pheno_cat)
-
-saveRDS(spin_out %>% dplyr::select(!null), "./data/spin_results.rds")
-```
-
-null distributions
-
-```{r, fig.height=14, fig.width=9}
-spin_out %>%
+spin_cent_sigma %>%
   filter(cv_sample == "A") %>%
   plot_spin_null(facet_cols = "pheno_cat")
 ```
 
-#Across Maps
-
-Maps from different phenotype types or splits: put them side by side as columns.
+#Sex Dominance v DX effects
+Are regions that are biased towards 1 sex or another significantly overlapping with those that
+have case-control differences? Testing in each dx separately, total-size-corrected centiles
+(to match with how sex dominance is defined)
 
 ```{r}
-#does centile sex-dominance line up across CT, SA and volume?
-cross_cat_maps <- spin_maps %>%
-  dplyr::select(cv_sample, pheno_cat, hemi, region, cent_dom) %>%
-  mutate(pheno_cat = make.names(pheno_cat)) %>%
-  pivot_wider(names_from = pheno_cat, values_from = cent_dom)
+#read case-control analyses
+cc_sig <- fread("figs/supplement/case_control_ttests.csv") %>%
+  filter(total_size_corrected == TRUE, model == "sex_with_age_moderator") %>%
+  filter_sensitivity() %>%                       # weighted/age2plus == FALSE
+  filter(idp %in% regional_phenos) %>%
+  dplyr::select(pheno = idp, dx_tested, dx_sig = significant_fdr)
 
-cross_cat_out <- spin_compare(cross_cat_maps,
-                              tribble(~x,             ~y,              ~metric,
-                                      "Regional.CT",  "Regional.SA",   "spearman",
-                                      "Regional.CT",  "Regional.Vol",  "spearman",
-                                      "Regional.SA",  "Regional.Vol",  "spearman"),
-                              metrics, coords, group_vars = "cv_sample", perm_dir = perm_dir)
-cross_cat_out
-
-#replication of the centile dominance map across splits
-cross_split_maps <- spin_maps %>%
-  dplyr::select(cv_sample, pheno_cat, hemi, region, cent_dom) %>%
-  pivot_wider(names_from = cv_sample, values_from = cent_dom, names_prefix = "split_")
-
-cross_split_out <- spin_compare(cross_split_maps,
-                                tribble(~x, ~y, ~metric, "split_A", "split_B", "spearman"),
-                                metrics, coords, group_vars = "pheno_cat", perm_dir = perm_dir)
-cross_split_out
+#join with dominance maps (many-to-many, comp to each split separately)
+cc_maps <- spin_maps %>%
+  dplyr::select(cv_sample, pheno_cat, pheno, hemi, region, cent_dom, cent_dom_class_sig, sigma_dom, sigma_dom_class_sig) %>%
+  inner_join(cc_sig, by = "pheno", relationship = "many-to-many")
+# counts per group before testing
+cc_maps %>% dplyr::count(dx_tested, cv_sample, pheno_cat, dx_sig, cent_dom_class_sig)
 ```
+
+define comparisons
+
+```{r}
+cc_metrics <- list(
+  #share of disease-sig, sex-biased regions that are male-dominant
+  male_share = spin_metric(function(x, y) {
+    m <- sum(x & y == "Male"); f <- sum(x & y == "Female")
+    if (m + f == 0) NA_real_ else m / (m + f)
+  }, "two.sided"),
+  #mean sex dominance of regions w/ disease effects minus the rest
+  dom_diff = spin_metric(function(x, y) {
+    if (!any(x) || all(x)) NA_real_ else mean(y[x]) - mean(y[!x])
+  }, "two.sided"))
+cc_comparisons <- tribble(~x,       ~y,                   ~metric,
+                          "dx_sig", "cent_dom_class_sig", "male_share",
+                          "dx_sig", "cent_dom",           "dom_diff",
+                          "dx_sig", "sigma_dom_class_sig", "male_share",
+                          "dx_sig", "sigma_dom",           "dom_diff")
+```
+
+run
+
+```{r}
+cc_spin <- spin_compare(cc_maps, cc_comparisons, cc_metrics, coords,
+                        group_vars = c("dx_tested", "cv_sample", "pheno_cat"),
+                        perm_dir = perm_dir, keep_null = TRUE) 
+cc_counts <- cc_maps %>%
+  group_by(dx_tested, cv_sample, pheno_cat) %>%
+  summarise(n_sig = sum(dx_sig, na.rm = TRUE),
+            #centile
+            n_sig_male = sum(dx_sig & cent_dom_class_sig == "Male", na.rm = TRUE),
+            n_sig_female = sum(dx_sig & cent_dom_class_sig == "Female", na.rm = TRUE),
+            n_male = sum(cent_dom_class_sig == "Male", na.rm = TRUE),
+            n_female = sum(cent_dom_class_sig == "Female", na.rm = TRUE),
+            #sigma
+            n_sig_male_sigma = sum(dx_sig & sigma_dom_class_sig == "Male", na.rm = TRUE),
+            n_sig_female_sigma = sum(dx_sig & sigma_dom_class_sig == "Female", na.rm = TRUE),
+            n_male_sigma = sum(sigma_dom_class_sig == "Male", na.rm = TRUE),
+            n_female_sigma = sum(sigma_dom_class_sig == "Female", na.rm = TRUE),
+            .groups = "drop") %>%
+  #descriptive Dice, reported alongside the male_share test (no separate p-values)
+  mutate(dice_male = 2 * n_sig_male / (n_sig + n_male),
+         dice_female = 2 * n_sig_female / (n_sig + n_female),
+         dice_sigma_male = 2 * n_sig_male_sigma / (n_sig + n_male_sigma),
+         dice_sigma_female = 2 * n_sig_female_sigma / (n_sig + n_female_sigma))
+
+cc_spin_out <- cc_spin %>% dplyr::select(!null) %>%
+  left_join(cc_counts, by = c("dx_tested", "cv_sample", "pheno_cat")) %>%
+  mutate(lean = case_when(obs > null_mean ~ "male", obs < null_mean ~ "female"),
+         #sex-biased disease regions in the map this test used
+         n_sig_biased = if_else(grepl("^sigma", y),
+                                n_sig_male_sigma + n_sig_female_sigma,
+                                n_sig_male + n_sig_female)) %>%
+  #note if tests are skipped/why
+  mutate(not_tested = case_when(
+    !is.na(p_spin) ~ NA_character_,
+    n_sig == 0 ~ "no significant case-control regions",
+    metric == "male_share" & n_sig_biased == 0 ~ "no significant regions with a sex bias",
+    TRUE ~ "undefined in observed or null maps"))
+
+table(cc_spin_out$sig_fdr)
+
+#effects that don't survive fdr
+cc_spin_out %>%
+  filter(p_spin < 0.05) %>%
+  dplyr::select(dx_tested, cv_sample, pheno_cat, y, lean, n_sig,
+                dice_male, dice_female, dice_sigma_male, dice_sigma_female) %>%
+  arrange(dx_tested, pheno_cat, y)
+```
+
+**compare at age of mean patient sample
 
 #Check
 

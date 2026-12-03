@@ -815,10 +815,6 @@ full_dom_plt_sigmaB <- plot_cv_brain(df=dominance_plt_df_B,
 saveRDS(full_dom_plt_sigmaB, "figs/ggobjs/sig_dom_B.rds")
 ```
 
-###Spin Test
-
-moved to spin_tests.Rmd (reads the region-level dfs saved out in this file)
-
 
 #Grouping
 

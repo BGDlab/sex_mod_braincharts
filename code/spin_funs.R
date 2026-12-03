@@ -293,7 +293,9 @@ spin_compare <- function(df, comparisons, metrics = list(spearman = spin_metric_
       dplyr::group_modify(run_group) %>%
       dplyr::ungroup()
   }
-  out %>% dplyr::mutate(p_adj = stats::p.adjust(p_spin, method = p_adjust))
+  out %>% 
+    dplyr::mutate(p_adj = stats::p.adjust(p_spin, method = p_adjust)) %>%
+    dplyr::mutate(sig_fdr = ifelse(p_adj < 0.05, TRUE, FALSE))
 }
 
 # histogram of each test's null distribution with the observed value (needs keep_null = TRUE)
