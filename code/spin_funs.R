@@ -271,10 +271,17 @@ spin_compare <- function(df, comparisons, metrics = list(spearman = spin_metric_
       lh <- lh[order(match(lh[[region_col]], rownames(coords$lh))), ]
       rh <- rh[order(match(rh[[region_col]], rownames(coords$rh))), ]
       n_regions <- nrow(lh) + nrow(rh)
+      group_label <- paste(c(vapply(key, as.character, character(1)), cmp$x, "vs", cmp$y), collapse = " ")
       if (n_regions < nrow(coords$lh) + nrow(coords$rh)) {
-        message(paste(vapply(key, as.character, character(1)), collapse = " / "),
-                " ", cmp$x, " vs ", cmp$y, ": ",
-                n_regions, " regions with data in both maps")
+        message(group_label, ": ", n_regions, " regions with data in both maps")
+      }
+      #too few regions to rotate: return an untested (NA) row instead of stopping
+      if (nrow(lh) < 2 || nrow(rh) < 2) {
+        message(group_label, ": fewer than 2 regions in a hemisphere; not tested")
+        res <- tibble::tibble(obs = NA_real_, p_spin = NA_real_, null_mean = NA_real_,
+                              null_sd = NA_real_, n_rot = NA_integer_, alternative = NA_character_)
+        if (keep_null) res$null <- list(numeric(0))
+        return(dplyr::bind_cols(dplyr::select(cmp, -alternative), n_regions = n_regions, res))
       }
       perm.id <- get_spin_perms(coords, lh[[region_col]], rh[[region_col]], nrot = nrot,
                                 method = perm_method, cache_dir = perm_dir, seed = seed)

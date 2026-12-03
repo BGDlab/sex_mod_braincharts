@@ -162,7 +162,7 @@ cc_sig <- fread("figs/supplement/case_control_ttests.csv") %>%
   filter(total_size_corrected == TRUE, model == "sex_with_age_moderator") %>%
   filter_sensitivity() %>%                       # weighted/age2plus == FALSE
   filter(idp %in% regional_phenos) %>%
-  dplyr::select(pheno = idp, dx_tested, dx_sig = significant_fdr)
+  dplyr::select(pheno = idp, dx_tested, dx_sig = significant_fdr, d)
 
 #join with dominance maps (many-to-many, comp to each split separately)
 cc_maps <- spin_maps %>%
@@ -242,7 +242,104 @@ cc_spin_out %>%
   arrange(dx_tested, pheno_cat, y)
 ```
 
-**compare at age of mean patient sample
+##Sex Difference at Case Age
+
+Same question, but using the sex difference at the age the cases were measured, not the
+lifespan integral: `centile_M_minus_F_agez` interpolated at each dx's median case age.
+
+median case age per dx. Case ages aren't in the case-control CSVs (centile_test.R drops them when
+averaging across splits), so read them from one per-pheno case centile CSV per dx: a subject's age
+is the same in every pheno's file.
+
+```{r}
+dx_levels <- c("SCZ", "ALZ", "ASD", "MDD", "GAD", "ADHD")
+
+dx_age <- purrr::map_dfr(dx_levels, function(dx) {
+  f <- Sys.glob(paste0("cv_sample_?_test/*totalTRUE*/cent_csvs/*_PT_", dx, "_cent.csv"))
+  f <- f[!grepl("/(weighted|age2plus)_", f)] #main analysis only, as in centile_test.R
+  stopifnot(length(f) > 0)
+  ages <- fread(f[1], select = c("INDEX.ID", "logAge_days")) %>% distinct()
+  tibble(dx_tested = dx,
+         n_cases = nrow(ages),
+         median_age_days = median(un_log(ages$logAge_days)))
+}) %>%
+  mutate(median_age_years = (median_age_days - 280) / 365.25) #age_days includes 280 days gestation
+
+#n_cases should match n_case in case_control_ttests.csv
+dx_age %>%
+  left_join(fread("figs/supplement/case_control_ttests.csv") %>%
+              filter(total_size_corrected == TRUE, model == "sex_with_age_moderator") %>%
+              filter_sensitivity() %>%
+              group_by(dx_tested) %>%
+              summarise(n_case_ttest = max(n_case)),
+            by = "dx_tested")
+```
+
+sex difference at each dx's median case age, per region and split. `approx(rule = 1)` gives NA if
+the age is outside a pheno's modelled range; `spin_compare()` drops NA regions.
+
+```{r}
+traj <- readRDS("./data/all_traj.rds") %>%
+  filter_sensitivity() %>%
+  filter(pheno %in% regional_phenos)
+
+sexdiff_at_age <- tidyr::expand_grid(distinct(traj, pheno, cv_sample), dx_age) %>%
+  rowwise() %>%
+  mutate(sexdiff_at_age = {
+    t <- traj[traj$pheno == pheno & traj$cv_sample == cv_sample, ]
+    approx(t$age_days, t$centile_M_minus_F_agez, xout = median_age_days, rule = 1)$y
+  }) %>%
+  ungroup() %>%
+  dplyr::select(pheno, cv_sample, dx_tested, sexdiff_at_age)
+
+#NAs (median age outside modelled range) per dx
+sexdiff_at_age %>% group_by(dx_tested) %>% summarise(n_na = sum(is.na(sexdiff_at_age)))
+
+#spot-check one pheno x split: the point should sit on the curve
+chk_pheno <- regional_phenos[1]
+ggplot(traj %>% filter(pheno == chk_pheno, cv_sample == "A"),
+       aes(x = age_days, y = centile_M_minus_F_agez)) +
+  geom_line() +
+  geom_point(data = sexdiff_at_age %>% filter(pheno == chk_pheno, cv_sample == "A") %>%
+               left_join(dx_age, by = "dx_tested"),
+             aes(x = median_age_days, y = sexdiff_at_age, color = dx_tested)) +
+  labs(title = paste(chk_pheno, "(split A)"), x = "age (days)", y = "centile_M_minus_F_agez")
+```
+
+add to the case-control maps and test:
+
+- `dom_diff`: mean sex difference at the case age in disease-significant regions minus the rest
+  (positive = disease regions more male-biased at that age).
+- Spearman between |d| and the sex difference at the case age across all regions, no thresholds
+  (positive = larger case-control effects, either direction, where males are larger at that age).
+
+```{r}
+cc_age_maps <- cc_maps %>%
+  left_join(sexdiff_at_age, by = c("pheno", "cv_sample", "dx_tested")) %>%
+  mutate(abs_d = abs(d))
+
+cc_metrics$spearman <- spin_metric_cor("spearman")
+cc_age_comparisons <- tribble(~x,       ~y,               ~metric,
+                              "dx_sig", "sexdiff_at_age", "dom_diff",
+                              "abs_d",  "sexdiff_at_age", "spearman")
+
+cc_age_spin <- spin_compare(cc_age_maps, cc_age_comparisons, cc_metrics, coords,
+                            group_vars = c("dx_tested", "cv_sample", "pheno_cat"),
+                            perm_dir = perm_dir, keep_null = TRUE)
+
+cc_age_out <- cc_age_spin %>%
+  dplyr::select(!null) %>%
+  left_join(dx_age, by = "dx_tested") %>%
+  mutate(lean = case_when(obs > null_mean ~ "male", obs < null_mean ~ "female"))
+
+cc_age_out %>% arrange(metric, p_spin)
+saveRDS(cc_age_out, "./data/spin_cc_sexdiff_at_age.rds")
+```
+
+Notes: p_adj is FDR across these 72 tests only (combine with `cc_spin` before `p.adjust()` for one
+correction). The median is a single age, so for dx with wide age ranges (e.g. MDD) it may not
+represent the whole sample. As in the local check, p-values near 0.05 can be optimistic when both
+maps are spatially smooth.
 
 #Check
 
