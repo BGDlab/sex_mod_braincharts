@@ -29,7 +29,25 @@ names(output_fread) <- paths
 
 length(output_fread)
 
+# age (days) & sex of each test model's fit data, from the matching model_sums/*_summary.csv (see df_demo_stats())
+demo_cols <- c("age_days_min", "age_days_mean", "age_days_max", "age_days_sd", "pct_female")
+sum_paths <- sub("_LRtest\\.csv$", "_summary.csv", paths)
+stopifnot("missing model_sums/*_summary.csv for some LRtest files" = all(file.exists(sum_paths)))
+fit_demo <- lapply(sum_paths, fread)
+names(fit_demo) <- paths #key by LRtest path to join on `file`
+fit_demo <- bind_rows(fit_demo, .id = "file")
+missing_demo <- setdiff(demo_cols, names(fit_demo))
+if (length(missing_demo) > 0) {
+  warning("summary csvs lack ", paste(missing_demo, collapse = ", "), " (fit before df_demo_stats() was added) - filling NA")
+  fit_demo <- fit_demo %>% mutate(!!!setNames(rep(list(NA_real_), length(missing_demo)), missing_demo))
+}
+fit_demo <- fit_demo %>% dplyr::select(file, all_of(demo_cols))
+stopifnot(!anyDuplicated(fit_demo$file))
+n_no_demo <- sum(!complete.cases(fit_demo))
+if (n_no_demo > 0) warning(n_no_demo, " model(s) have no fit-data age/sex stats")
+
 LR.df <- bind_rows(output_fread, .id="file") %>%
+  left_join(fit_demo, by = "file") %>%
   mutate(cv_sample = stringr::str_extract(file, "(?<=cv_sample_)[A-Za-z]+(?=_test)"),
          total = stringr::str_extract(file, "(?<=total)(TRUE|FALSE)"),
          weighted  = stringr::str_detect(file, "weight"),
@@ -674,7 +692,8 @@ save out csv with all significance tests
 
 ```{r}
 LR_table <- LR.df_plot %>%
-  select(total, effect, weighted, age2plus, runnerup, pheno_cat, pheno, cv_sample, chi, df, p_val, fsq, resi, p.val_fdr, sig_fdr) %>%
+  select(total, effect, weighted, age2plus, runnerup, pheno_cat, pheno, cv_sample, chi, df, p_val, fsq, resi, p.val_fdr, sig_fdr,
+         all_of(demo_cols)) %>% #age (days, incl. 280d gestation) & sex of the data each test model was fit on
   rename(total_size_covar = total,
          effect_tested = effect,
          surfhole_weighted = weighted,
