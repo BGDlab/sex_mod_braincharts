@@ -126,13 +126,18 @@ true_pts <- traj_points(glob_phenos_tbv, by=c("cv_sample", "pheno"))
 names(boot$point_cis)
 glob_phenos_point_ci <- left_join(true_pts, boot$point_cis, by=c('pheno', 'cv_sample', 'metric'))
 
-glob_phenos_point_ci %>%
+point_ci_sum <- glob_phenos_point_ci %>%
   filter(metric %in% c("max_M", "max_F", "max_deriv_M", "max_deriv_F")) %>%
   select(pheno, cv_sample, metric, age, age_lower, age_upper) %>%
   pivot_wider(names_from = metric, values_from = c(age_lower, age_upper, age)) %>%
   mutate(overlap_max = age_lower_max_M <= age_upper_max_F & age_lower_max_F <= age_upper_max_M,
          overlap_deriv = age_lower_max_deriv_M <= age_upper_max_deriv_F & age_lower_max_deriv_F <= age_upper_max_deriv_M) %>%
   arrange(pheno, cv_sample)
+
+point_ci_sum %>% 
+  filter(overlap_max==FALSE)
+point_ci_sum %>% filter(overlap_deriv==FALSE)
+
 true_pts
 ```
 
@@ -285,4 +290,231 @@ cent_plt_pct_mean <- glob_mean %>%
   labs(y="% Maximum Sex-Difference")
 saveRDS(cent_plt_pct_mean, "figs/ggobjs/glob_trajectories.rds")
 ggsave("figs/glob_trajectories.png", cent_plt_pct_mean, dpi=600, width=11, height=5)
+
+glob_mean_sums_long %>%
+  filter(pheno=="sGMV" & (metric == "max_M" | metric == "max_F")) %>%
+  mutate(age = (age-280)/365.25)
+```
+
+for presentation
+```{r}
+pheno_levels <- if (is.factor(glob_mean$pheno)) {
+  levels(glob_mean$pheno)
+} else {
+  sort(unique(glob_mean$pheno))
+}
+pheno_cols <- setNames(scales:::hue_pal()(length(pheno_levels)), pheno_levels)
+pheno_cols
+
+glob_mean_sums_long2 <- glob_mean_sums_long %>%
+  filter(metric %in% c("max_sex_diff", "max_M", "max_F"))
+
+cent_plt_pct_mean_pres <- glob_mean %>%
+  ggplot() +
+  geom_hline(yintercept = 0, linetype='dashed', color='grey20') +
+  geom_ribbon(aes(ymin = sim_lower, ymax = sim_upper, x=age_days, fill=pheno), color=NA, alpha = 0.12) + 
+  geom_line(aes(x=age_days, y=centile_M_minus_F_agez, group=pheno, color=pheno), linewidth=1.5) +
+  geom_point(
+    data = glob_mean_sums_long2,
+    aes(x = age, y = value, color = pheno, shape = metric),
+    size = 4
+  ) +
+  scale_shape_manual(
+    values = c(
+      "max_sex_diff" = 19,
+      "min_sex_diff" = 15,
+      "max_deriv"    = 18,
+      "max_M"        = 2,
+      "max_F"        = 6,
+      "max_deriv_M"  = 3,
+      "max_deriv_F"  = 4
+    ),
+    labels = metric_labels2,
+    name = "Metric"
+  ) +
+   scale_color_manual(
+    values = pheno_cols,
+    labels = pheno_labels,
+    name = "Phenotype"
+  ) +
+  scale_fill_manual(
+    values = pheno_cols,
+    labels = pheno_labels,
+    name = "Phenotype"
+  ) +
+  theme_minimal(base_size = 20) +
+  reformat_x(glob_mean$age_days) +
+  labs(y="% Maximum Sex-Difference")
+ggsave("figs/pres/glob_trajectories2.png", cent_plt_pct_mean_pres, dpi=600, width=11, height=6)
+```
+
+sgmv
+```{r}
+sgmv_peak_ci <- glob_mean_sums_long2 %>%
+  filter(pheno == "sGMV", metric %in% c("max_M", "max_F")) %>%
+  left_join(boot$point_cis %>%
+              filter(cv_sample == "mean") %>%
+              select(pheno, metric, age_lower, age_upper),
+            by = c("pheno", "metric"))
+
+#inset plt
+pad_days <- 365.25 * 1   # 1 year of padding on each side; adjust as needed
+zoom_x <- c(min(sgmv_peak_ci$age_lower) - pad_days,
+            max(sgmv_peak_ci$age_upper) + pad_days)
+
+# y range: the curve and its band inside that x window, so nothing gets clipped
+zoom_y <- glob_mean %>%
+  filter(pheno == "sGMV", age_days >= zoom_x[1], age_days <= zoom_x[2]) %>%
+  summarise(lo = min(sim_lower, centile_M_minus_F_agez),
+            hi = max(sim_upper, centile_M_minus_F_agez)) %>%
+  unlist()
+zoom_y <- zoom_y + c(-1, 1) * 0.1 * diff(zoom_y)   # 10% padding
+
+yr_range <- (zoom_x - 280) / 365.25
+yr_breaks <- pretty(yr_range, n = 5)
+
+sgmv_pres <- glob_mean %>%
+  filter(pheno=="sGMV") %>%
+  ggplot() +
+  geom_hline(yintercept = 0, linetype='dashed', color='grey20') +
+  geom_ribbon(aes(ymin = sim_lower, ymax = sim_upper, x=age_days, fill=pheno), color=NA, alpha = 0.12) + 
+  geom_line(aes(x=age_days, y=centile_M_minus_F_agez, group=pheno, color=pheno), linewidth=1.5) +
+  geom_errorbar(
+    data = sgmv_peak_ci,
+    aes(xmin = age_lower, xmax = age_upper, y = value, color = pheno),
+    orientation = "y", width = 4, linewidth = 0.8,
+    inherit.aes = FALSE
+  ) +
+  geom_point(
+    data = glob_mean_sums_long2[glob_mean_sums_long2$pheno=="sGMV",],
+    aes(x = age, y = value, color = pheno, shape = metric),
+    size = 4
+  ) +
+  scale_shape_manual(
+    values = c(
+      "max_sex_diff" = 19,
+      "min_sex_diff" = 15,
+      "max_deriv"    = 18,
+      "max_M"        = 2,
+      "max_F"        = 6,
+      "max_deriv_M"  = 3,
+      "max_deriv_F"  = 4
+    ),
+    labels = metric_labels2,
+    name = "Metric"
+  ) +
+   scale_color_manual(
+    values = pheno_cols,
+    labels = pheno_labels,
+    name = "Phenotype"
+  ) +
+  scale_fill_manual(
+    values = pheno_cols,
+    labels = pheno_labels,
+    name = "Phenotype"
+  ) +
+  theme_minimal(base_size = 20) +
+  reformat_x(glob_mean$age_days) +
+  labs(y="% Maximum Sex-Difference")
+
+sgmv_zoom <- sgmv_pres +
+  scale_x_continuous(breaks = yr_breaks * 365.25 + 280, labels = yr_breaks) +
+  coord_cartesian(xlim = zoom_x, ylim = zoom_y, expand = FALSE) +
+  labs(x = NULL, y = NULL) +
+  theme_minimal(base_size = 14) +
+  theme(legend.position = "none",
+        panel.background = element_rect(fill = "white", color = "grey30"))
+ggsave("figs/pres/sgmv_traj_zoom.png", sgmv_zoom, dpi=600, width=6, height=6)
+
+sgmv_main <- sgmv_pres +
+  annotate("rect", xmin = zoom_x[1], xmax = zoom_x[2],
+           ymin = zoom_y[1], ymax = zoom_y[2],
+           fill = NA, color = "grey30", linetype = "dashed")
+
+ggsave("figs/pres/sgmv_traj.png", sgmv_main, dpi=600, width=11, height=6)
+```
+
+gmv
+
+```{r}
+gmv_pres <- glob_mean %>%
+  filter(pheno=="GMV") %>%
+  ggplot() +
+  geom_hline(yintercept = 0, linetype='dashed', color='grey20') +
+  geom_ribbon(aes(ymin = sim_lower, ymax = sim_upper, x=age_days, fill=pheno), color=NA, alpha = 0.12) + 
+  geom_line(aes(x=age_days, y=centile_M_minus_F_agez, group=pheno, color=pheno), linewidth=1.5) +
+  geom_point(
+    data = glob_mean_sums_long2[glob_mean_sums_long2$pheno=="GMV",],
+    aes(x = age, y = value, color = pheno, shape = metric),
+    size = 4
+  ) +
+  scale_shape_manual(
+    values = c(
+      "max_sex_diff" = 19,
+      "min_sex_diff" = 15,
+      "max_deriv"    = 18,
+      "max_M"        = 2,
+      "max_F"        = 6,
+      "max_deriv_M"  = 3,
+      "max_deriv_F"  = 4
+    ),
+    labels = metric_labels2,
+    name = "Metric"
+  ) +
+   scale_color_manual(
+    values = pheno_cols,
+    labels = pheno_labels,
+    name = "Phenotype"
+  ) +
+  scale_fill_manual(
+    values = pheno_cols,
+    labels = pheno_labels,
+    name = "Phenotype"
+  ) +
+  theme_minimal(base_size = 20) +
+  reformat_x(glob_mean$age_days) +
+  labs(y="% Maximum Sex-Difference")
+ggsave("figs/pres/gmv_traj.png", gmv_pres, dpi=600, width=11, height=6)
+```
+
+wmv
+```{r}
+wmv_pres <- glob_mean %>%
+  filter(pheno=="WMV") %>%
+  ggplot() +
+  geom_hline(yintercept = 0, linetype='dashed', color='grey20') +
+  geom_ribbon(aes(ymin = sim_lower, ymax = sim_upper, x=age_days, fill=pheno), color=NA, alpha = 0.12) + 
+  geom_line(aes(x=age_days, y=centile_M_minus_F_agez, group=pheno, color=pheno), linewidth=1.5) +
+  geom_point(
+    data = glob_mean_sums_long2[glob_mean_sums_long2$pheno=="WMV",],
+    aes(x = age, y = value, color = pheno, shape = metric),
+    size = 4
+  ) +
+  scale_shape_manual(
+    values = c(
+      "max_sex_diff" = 19,
+      "min_sex_diff" = 15,
+      "max_deriv"    = 18,
+      "max_M"        = 2,
+      "max_F"        = 6,
+      "max_deriv_M"  = 3,
+      "max_deriv_F"  = 4
+    ),
+    labels = metric_labels2,
+    name = "Metric"
+  ) +
+   scale_color_manual(
+    values = pheno_cols,
+    labels = pheno_labels,
+    name = "Phenotype"
+  ) +
+  scale_fill_manual(
+    values = pheno_cols,
+    labels = pheno_labels,
+    name = "Phenotype"
+  ) +
+  theme_minimal(base_size = 20) +
+  reformat_x(glob_mean$age_days) +
+  labs(y="% Maximum Sex-Difference")
+ggsave("figs/pres/wmv_traj.png", wmv_pres, dpi=600, width=11, height=6)
 ```

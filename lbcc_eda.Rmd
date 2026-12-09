@@ -548,7 +548,9 @@ ggplot(samp_A) +
   geom_histogram(aes(x=age_days, fill=sex))
 ggplot(samp_B) +
   geom_histogram(aes(x=age_days, fill=sex))
-
+#confirm correct sites
+stopifnot(setequal(unique(samp_A$study_site), valid_sites))
+stopifnot(setequal(unique(samp_B$study_site), valid_sites))
 
 #if rerunning demographics
 # samp_A <- fread("./data/cv_sample_A.csv")
@@ -556,24 +558,64 @@ ggplot(samp_B) +
 samp_A$sample <- "A"
 samp_B$sample <- "B"
 full_df <- rbind(samp_A, samp_B)
+```
 
-#density on count scale (participants per year of age) so sexes & splits are directly comparable
+demo plot options
+
+```{r}
+#density on count scale
 samp_plt <- full_df %>%
+  mutate(Sex = ifelse(sexMale==1, "Male", "Female"),
+         age_yrs = (age_days-280)/365.25) %>%
+  ggplot(aes(x=sample, y=age_yrs, color=Sex))+
+  geom_rain(alpha=.4) +
+  scale_color_manual(values=c('Female' = "#c05f0d", 'Male' = "#38688D"))+
+  theme_linedraw() +
+  labs(color = "Sex", y="Age (years)", x="Split-Half") +
+  coord_flip()
+ggsave("figs/supplement/cv_samples.png", samp_plt, width=7, height=4)
+
+samp_plt_hist <- full_df %>%
   mutate(Sex = ifelse(sexMale==1, "Male", "Female"),
          age_yrs = (age_days-280)/365.25,
          sample = paste("Split-Half", sample)) %>%
   ggplot(aes(x = age_yrs, fill = Sex, color = Sex)) +
-  geom_density(aes(y = after_stat(count)), alpha = 0.3, position = "identity") +
+  geom_histogram(binwidth = 1, alpha = 0.3, position = "identity") +
   scale_color_manual(values=c('Female' = "#c05f0d", 'Male' = "#38688D")) +
   scale_fill_manual(values=c('Female' = "#c05f0d", 'Male' = "#38688D")) +
   facet_grid(rows = vars(sample)) +
   theme_linedraw() +
-  labs(x = "Age (years)", y = "Participants per year of age", fill = "Sex", color = "Sex")
+  labs(x = "Age (years)", y = "Participants", fill = "Sex", color = "Sex")
+ggsave("figs/supplement/cv_samples_hist.png", samp_plt_hist, width=7, height=4)
+
+#log scale
+age_breaks_yrs <- c(0, 1, 2, 5, 10, 20, 50, 100)
+
+samp_plt_hist <- full_df %>%
+  mutate(Sex = ifelse(sexMale==1, "Male", "Female"),
+         sample = paste("Split-Half", sample)) %>%
+  ggplot(aes(x = age_yrs, fill = Sex, color = Sex)) +
+  geom_histogram(binwidth = 1, alpha = 0.3, position = "identity") +
+  scale_color_manual(values=c('Female' = "#c05f0d", 'Male' = "#38688D")) +
+  scale_fill_manual(values=c('Female' = "#c05f0d", 'Male' = "#38688D")) +
+  facet_grid(rows = vars(sample)) +
+  theme_linedraw() +
+  labs(x = "Age (years)", y = "Participants", fill = "Sex", color = "Sex")
+ggsave("figs/supplement/cv_samples_hist.png", samp_plt_hist, width=7, height=4)
+
+
+samp_plt_log <- samp_plt_log <- full_df %>%
+  mutate(Sex = ifelse(sexMale==1, "Male", "Female")) %>%
+  ggplot(aes(x=sample, y=age_days, color=Sex))+
+  geom_rain(alpha=.4) +
+  scale_color_manual(values=c('Female' = "#c05f0d", 'Male' = "#38688D"))+
+  scale_y_log10(breaks = age_breaks_yrs * 365.25 + 280,
+                labels = c("Birth", age_breaks_yrs[-1])) +
+  theme_linedraw() +
+  labs(color = "Sex", y="Age (years, log scale)", x="Split-Half") +
+  coord_flip()
 ggsave("figs/supplement/cv_samples.png", samp_plt, width=7, height=4)
 
-#confirm correct sites
-stopifnot(setequal(unique(samp_A$study_site), valid_sites))
-stopifnot(setequal(unique(samp_B$study_site), valid_sites))
 ```
 pretty good distributions of ages and Euler within sex, no significant differences between samples 
 
