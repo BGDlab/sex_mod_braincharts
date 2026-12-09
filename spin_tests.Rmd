@@ -310,6 +310,12 @@ cc_age_out %>%
   select(dx_tested, cv_sample, pheno_cat, metric, obs, lean)
 ```
 
+get lowest p fdr
+
+```{r}
+min(min(cc_spin_out$p_adj, na.rm=T), min(cc_age_out$p_adj, na.rm=T))
+```
+
 #Check
 
 `spin_test()` with `alternative = "auto"` should reproduce `perm.sphere.p()` (it differs only on
