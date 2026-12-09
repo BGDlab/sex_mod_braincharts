@@ -117,7 +117,7 @@ cc_sig <- fread("figs/supplement/case_control_ttests.csv") %>%
   filter(total_size_corrected == TRUE, model == "sex_with_age_moderator") %>%
   filter_sensitivity() %>%                       # weighted/age2plus == FALSE
   filter(idp %in% regional_phenos) %>%
-  dplyr::select(pheno = idp, dx_tested, dx_sig = significant_fdr, d)
+  dplyr::select(pheno = idp, dx_tested, dx_sig = significant_fdr, case.control_resi)
 
 #join with dominance maps (many-to-many, comp to each split separately)
 cc_maps <- spin_maps %>%
@@ -140,14 +140,15 @@ cc_metrics <- list(
   dom_diff = spin_metric(function(x, y) {
     if (!any(x) || all(x)) NA_real_ else mean(y[x]) - mean(y[!x])
   }, "two.sided"))
+#corr between case-control diff d and cent
 cc_metrics$spearman <- spin_metric_cor("spearman")
 cc_comparisons <- tribble(~x,       ~y,                   ~metric,
                           "dx_sig", "cent_dom_class_sig", "male_share",
                           "dx_sig", "cent_dom",           "dom_diff",
                           "dx_sig", "sigma_dom_class_sig", "male_share",
                           "dx_sig", "sigma_dom",           "dom_diff",
-                          "d",  "cent_dom",   "spearman",
-                          "d",  "sigma_dom",   "spearman")
+                          "case.control_resi",  "cent_dom",   "spearman",
+                          "case.control_resi",  "sigma_dom",   "spearman")
 ```
 
 run
@@ -278,15 +279,14 @@ add to the case-control maps and test:
 
 ```{r}
 cc_age_maps <- cc_maps %>%
-  left_join(sexdiff_at_age, by = c("pheno", "cv_sample", "dx_tested")) %>%
-  mutate(abs_d = abs(d))
+  left_join(sexdiff_at_age, by = c("pheno", "cv_sample", "dx_tested"))
 
 cc_metrics$spearman <- spin_metric_cor("spearman")
 cc_age_comparisons <- tribble(~x,       ~y,                 ~metric,
                               "dx_sig", "sexdiff_at_age",   "dom_diff",
-                              "d",  "sexdiff_at_age",   "spearman",
+                              "case.control_resi",  "sexdiff_at_age",   "spearman",
                               "dx_sig", "sigmadiff_at_age", "dom_diff",
-                              "d",  "sigmadiff_at_age", "spearman")
+                              "case.control_resi",  "sigmadiff_at_age", "spearman")
 
 cc_age_spin <- spin_compare(cc_age_maps, cc_age_comparisons, cc_metrics, coords,
                             group_vars = c("dx_tested", "cv_sample", "pheno_cat"),
