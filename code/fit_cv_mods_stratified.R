@@ -9,23 +9,30 @@ library(ggnewscale)
 
 base <- "/mnt/isilon/bgdlab_processing/Margaret/sex_mod_pvc/"
 source(paste0(base, "code/gamlss_fit_funs.R"))
-#source(paste0(base, "code/sex_diff_funs.R"))
 options(warn = 1)
 
-args <- c("/mnt/isilon/bgdlab_processing/Margaret/sex_mod_pvc/data/cv_sample_B_dfs/sGMV_totalFALSE_logAgeTRUE.csv",	
-         "/mnt/isilon/bgdlab_processing/Margaret/sex_mod_pvc/cv_sample_A_train/global_vols_totalFALSE_logAgeTRUE_pbmods/model_objs/sGMV_mu_pbAge_BCTo_mod.rds",	
-         "/mnt/isilon/bgdlab_processing/Margaret/sex_mod_pvc/cv_sample_B_test_runnerup/global_vols_totalFALSE_logAgeTRUE_pbmods", 
-         "FALSE",	
-         "/mnt/isilon/bgdlab_processing/Margaret/sex_mod_pvc/data/v3_full_sim.rds")
-
 #GET ARGS
+#same config format as fit_cv_mods_test.R (test csv, training model, save path, total, sim grid), plus the training
+#split's csv (config_cv_mods_stratified.sh; optional - default swaps the test csv's split letter)
 args <- commandArgs(trailingOnly = TRUE)
 print(args)
-df_full <- droplevels(fread(args[1], stringsAsFactors = TRUE, na.strings = c("", '""'))) #path to csv; drop unused factor levels
-base_mod <- readRDS(args[2]) # train mod
+df_full <- droplevels(fread(args[1], stringsAsFactors = TRUE, na.strings = c("", '""'))) #test split csv; drop unused factor levels
+base_mod <- readRDS(args[2]) # train mod (both sexes, fit on the training split)
 save_path <- as.character(args[3])
 total <- as.logical(args[4])
 sim_df_uniform <- readRDS(args[5])
+
+train_split <- sub(".*cv_sample_([AB])_train.*", "\\1", args[2])
+test_split <- sub(".*cv_sample_([AB])_dfs.*", "\\1", args[1])
+stopifnot("can't read the train/test split from the input paths" = all(c(train_split, test_split) %in% c("A", "B")),
+          "training model and test csv come from the same split" = train_split != test_split)
+train_csv <- if (length(args) >= 6) args[6] else sub("cv_sample_[AB]_dfs", paste0("cv_sample_", train_split, "_dfs"), args[1])
+stopifnot("training csv not found" = file.exists(train_csv),
+          "training csv isn't from the training model's split" = grepl(paste0("cv_sample_", train_split, "_dfs"), train_csv),
+          "save path isn't the test split's test dir" = grepl(paste0("cv_sample_", test_split, "_test"), save_path))
+print(paste("train split:", train_split, "| test split:", test_split))
+print(paste("training split csv:", train_csv))
+df_train <- droplevels(fread(train_csv, stringsAsFactors = TRUE, na.strings = c("", '""')))
 
 filename_no_ext <- sub("\\.[^.]*$", "", basename(args[2]))
 filename <- sub("_(BestMod|mod)$", "_test", filename_no_ext) #BestMod or runner-up (_mod) training models
@@ -33,31 +40,68 @@ stopifnot(filename != filename_no_ext)
 base_mod$call$data <- "df"
 base_mod$call$family <- base_mod$family[[1]]
 
-#split df
-df_m <- df_full %>% filter(sexEffect==1)
-df_f <- df_full %>% filter(sexEffect==-1)
+#make sure no hard-coded lambdas
+stopifnot("training model has fixed lambdas" =
+            !any(grepl("lambda\\s*=", c(deparse1(base_mod$mu.formula), deparse1(base_mod$sigma.formula),
+                                        deparse1(base_mod$nu.formula)))))
 
-print(paste("N male =", nrow(df_m)))
-print(paste("N female =", nrow(df_f)))
+#split by sex (dropping sites without that sex from random(study_site))
+split_sex <- function(d){
+  list(m = droplevels(filter(d, sexEffect == 1)),
+       f = droplevels(filter(d, sexEffect == -1)))
+} 
+train_sex <- split_sex(df_train)
+test_sex <- split_sex(df_full)
+df_m <- test_sex$m
+df_f <- test_sex$f
+rm(df_train)
 
-#fit models
-df <- df_m
-m_mod <- gamlss_lambda_rep(base_mod, null_mod="allSex", n.cyc=1800)
-
-rm(df)
-df <- df_f
-f_mod <- gamlss_lambda_rep(base_mod, null_mod="allSex", n.cyc=1800)
-
-#if model doesn't fit, fail
-if (is.null(m_mod) | is.null(f_mod)) {
-  message("model fitting failed")
-  stop("model fitting failed in one or both sexes")
+for (s in c("m", "f")) {
+  print(paste0("N ", s, ": train = ", nrow(train_sex[[s]]), ", test = ", nrow(test_sex[[s]])))
 }
-print (paste("saving"))
-file_m <- paste0(save_path, "/model_objs/", filename, "_m_strat_mod.rds")
-file_f <- paste0(save_path, "/model_objs/", filename, "_f_strat_mod.rds")
-saveRDS(m_mod, file=file_m)
-saveRDS(f_mod, file=file_f)
+
+#fit (or load) one sex's model on `d`
+fit_strat <- function(file, d, og_mod, ...) {
+  mod <- load_saved_mod(file)
+  if (is.null(mod)) {
+    assign("df", d, envir = globalenv())
+    mod <- gamlss_lambda_rep(og_mod, n.cyc=1800, ...)
+    if (is.null(mod)) stop("model fitting failed: ", basename(file))
+    print(paste("saving to", file))
+    saveRDS(mod, file=file)
+  }
+  mod$call$data <- "df"
+  mod$call$family <- mod$family[[1]]
+  mod
+}
+
+#STEP 1: TRAINING SPLIT - drop the sex terms (pvc + sexEffect)
+train_dir <- dirname(args[2])
+train_mods <- list()
+for (s in c("m", "f")) {
+  train_mods[[s]] <- fit_strat(file.path(train_dir, paste0(filename_no_ext, "_", s, "_strat_train.rds")),
+                               train_sex[[s]], base_mod, null_mod="allSex", keep_lambdas=FALSE)
+}
+
+#STEP 2: TEST SPLIT - refit each sex's training model with its lambdas fixed, as fit_cv_mods_test.R does
+test_mods <- list()
+for (s in c("m", "f")) {
+  test_mods[[s]] <- fit_strat(paste0(save_path, "/model_objs/", filename, "_", s, "_strat_mod.rds"),
+                              test_sex[[s]], train_mods[[s]], null_mod="false", keep_lambdas=TRUE)
+
+  #lambdas should carry over unchanged
+  print(paste0(s, " lambdas (train, then test):"))
+  for (p in c("mu", "sigma", "nu")) {
+    l_train <- train_mods[[s]][[paste0(p, ".lambda")]]
+    l_test <- test_mods[[s]][[paste0(p, ".lambda")]]
+    print(l_train)
+    print(l_test)
+    if (!is.null(l_train)) stopifnot(abs(l_train - l_test) < 0.01)
+  }
+}
+m_mod <- test_mods$m
+f_mod <- test_mods$f
+if (exists("df", envir = globalenv(), inherits = FALSE)) rm(df, envir = globalenv())
 
 #CENTILES CDF
 df_full <- df_full %>%
