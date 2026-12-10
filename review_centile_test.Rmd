@@ -657,10 +657,10 @@ ridge_df <- cent_test.df_uncor %>%
 
 # paired Wilcoxon signed-rank per dx: full vs null, paired on pheno
 wilcox_df <- ridge_df %>%
-  select(dx_tested, pheno, model, abs_resi) %>%
+  select(dx_tested, pheno, pheno_cat, model, abs_resi) %>%
   tidyr::pivot_wider(names_from = model, values_from = abs_resi) %>%
   filter(!is.na(full), !is.na(null)) %>%            # keep phenos that converged in both
-  group_by(dx_tested) %>%
+  group_by(dx_tested, pheno_cat) %>%
   summarise(
     n_pairs = n(),
     V       = unname(wilcox.test(full, null, paired = TRUE, exact = FALSE)$statistic),
@@ -668,18 +668,37 @@ wilcox_df <- ridge_df %>%
     med_diff = median(full - null),
     .groups = "drop"
   ) %>%
-  mutate(p_fdr = p.adjust(p, method = "bonferroni"),
-         label = sprintf("diff=%.4f, p[FDR]=%s", med_diff, format.pval(p_fdr, digits = 2, eps = 1e-3)))
+  mutate(
+    p_adj = p.adjust(p, method = "bonferroni"),   # across all dx × pheno_cat tests
+    stars = cut(p_adj, c(-Inf, .001, .01, .05, Inf), labels = c("***", "**", "*", "")),
+    label = sprintf("%s Δ=%.3f", as.character(stars), med_diff)
+  )
 
-wilcox_df
+label_pos <- ridge_df %>%
+  group_by(dx_tested, pheno_cat) %>%
+  summarise(x_end = max(abs_resi, na.rm = TRUE), .groups = "drop")
 
-ridge_df %>%
+wilcox_df <- wilcox_df %>% left_join(label_pos, by = c("dx_tested", "pheno_cat"))
+
+
+effect_size_ridge_plt <- ridge_df %>%
   ggplot() +
-  geom_density_ridges(aes(x = abs_resi, y = dx_tested, fill = model),
+  geom_density_ridges(aes(x = abs_resi, y = pheno_cat, fill = model),
                       alpha = .5, rel_min_height = 0.005, from = 0) +
+   scale_fill_manual(labels = c("full" = "Sex-Moderated", "null" = "Sex-Intercept Only"),
+                        values = c("full" = "#216936FF",
+                                   "null" = "purple")) +
   geom_text(data = wilcox_df,
-            aes(x = max(ridge_df$case.control_resi, na.rm = TRUE), y = dx_tested, label = label),
-            hjust = 1, vjust = -0.6, size = 3, inherit.aes = FALSE)
+            aes(x = x_end * 1.2, y = pheno_cat, label = label),
+            hjust = 0, vjust = -1, size = 2.5, inherit.aes = FALSE) +
+  facet_wrap(~dx_tested, scales="free_x") +
+  scale_x_continuous(expand = expansion(mult = c(0, .4))) +
+  theme_linedraw() +
+  theme(axis.text.x = element_text(angle = 45, vjust = 1, hjust=1)) +
+  labs(y=element_blank(), fill="Brain Chart \nModel", x="Effect Size Magnitude (|S|)")
+ggsave("figs/supplement/dx_test_change_S.png",
+    effect_size_ridge_plt, dpi = 600, height = 6, width = 10, bg = "white"
+  )
 ```
 
 

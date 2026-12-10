@@ -29,7 +29,7 @@ names(output_fread) <- paths
 
 length(output_fread)
 
-# age (days) & sex of each test model's fit data, from the matching model_sums/*_summary.csv (see df_demo_stats())
+# age (days) & sex of each test model's fit data, from the matching model_sums/*_summary.csv
 demo_cols <- c("age_days_min", "age_days_mean", "age_days_max", "age_days_sd", "pct_female")
 sum_paths <- sub("_LRtest\\.csv$", "_summary.csv", paths)
 stopifnot("missing model_sums/*_summary.csv for some LRtest files" = all(file.exists(sum_paths)))
@@ -56,39 +56,29 @@ LR.df <- bind_rows(output_fread, .id="file") %>%
   dplyr::select(!file)
 ```
 
-```{r, eval=FALSE}
+```{r}
 #main
 LR.df %>%
-  group_by(cv_sample, total, weighted, age2plus) %>%
-  summarise(n_phenos = n_unique(pheno))
-
-A_totalFALSE <- LR.df %>%
-  filter(cv_sample == "A" & total == "FALSE") %>%
-  filter_sensitivity() %>%
-  pull(pheno) %>%
-  unique()
-setdiff(pheno_list, A_totalFALSE)
-
-A_totalTRUE <- LR.df %>%
-  filter(cv_sample == "A" & total == "TRUE") %>%
-  filter_sensitivity() %>%
-  pull(pheno) %>%
-  unique()
-setdiff(pheno_list, A_totalTRUE)
-
-B_totalFALSE <- LR.df %>%
-  filter(cv_sample == "B" & total == "FALSE") %>%
-  filter_sensitivity() %>%
-  pull(pheno) %>%
-  unique()
-setdiff(pheno_list, B_totalFALSE)
-
-B_totalTRUE <- LR.df %>%
-  filter(cv_sample == "B" & total == "TRUE") %>%
-  filter_sensitivity() %>%
-  pull(pheno) %>%
-  unique()
-setdiff(pheno_list, B_totalTRUE)
+  mutate(analysis = case_when(
+           weighted==FALSE & age2plus == FALSE & runnerup == FALSE ~ "main",
+           weighted==TRUE & age2plus == FALSE & runnerup == FALSE ~ "weighted",
+           weighted==FALSE & age2plus == TRUE & runnerup == FALSE ~ "age2plus", #should have no rows
+           weighted==FALSE & age2plus == FALSE & runnerup == TRUE ~ "runnerup"
+         )) %>%
+  group_by(cv_sample, total, analysis) %>%
+  summarise(found = list(unique(pheno)), .groups = "drop") %>%
+  mutate(
+    expected = map2(analysis, as.logical(total), function(a, tot) {
+      base <- if (a == "age2plus") ct_list else pheno_list
+      if (tot) setdiff(base, "TBV") else base
+    }),
+    missing   = map2(expected, found, setdiff),
+    n_phenos  = lengths(found),
+    n_missing = lengths(missing),
+    missing_phenos = map_chr(missing, ~ paste(sort(.x), collapse = ", "))
+  ) %>%
+  select(cv_sample, total, analysis, n_phenos, n_missing, missing_phenos) %>% 
+  filter(n_missing > 0)
 ```
 
 Get RESI effect size
@@ -250,6 +240,10 @@ ggplot(LR.df_uncor) +
 
 range(LR.df_uncor$sig_fsq, na.rm=T)
 range(LR.df_uncor$sig_resi, na.rm=T)
+
+#NS regions
+LR.df_uncor %>% filter(sig_fdr==FALSE) %>%
+  select(cv_sample, pheno)
 ```
 
 ```{r}
@@ -552,6 +546,11 @@ table(LR.df_tot_sex$sig_fdr, LR.df_tot_sex$cv_sample)
 ggplot(LR.df_tot_sex) +
   geom_boxplot(aes(y=sig_resi, fill=pheno_cat)) +
   facet_wrap(~cv_sample)
+
+#NS regions
+LR.df_tot_sex %>% 
+  filter(sig_fdr==FALSE) %>%
+  select(cv_sample, pheno)
 ```
 
 ```{r}
