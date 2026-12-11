@@ -142,16 +142,27 @@ assignInNamespace(".rebuild_tol", 1e-8, "gamlssTools")
 m_fan_plot <- compare_centile_fans(full_mod, m_mod, 
                                    df_m, "logAge_days",
                                     facet_var = "sexMale",
-                                   show_points = TRUE,
+                                   show_points = FALSE,
                                     model_names = c("Sex-Moderated", "Sex-Stratified"),
                                     sim_grid_list = sim_df_trim["1"])
 f_fan_plot <- compare_centile_fans(full_mod, f_mod, 
                                    df_f, "logAge_days",
                                    facet_var = "sexMale",
-                                   show_points = TRUE,
+                                   show_points = FALSE,
                                    model_names = c("Sex-Moderated", "Sex-Stratified"),
                                    sim_grid_list = sim_df_trim["0"])
 
 saveRDS(m_fan_plot, paste0(save_path, "/centile_plots/", filename, "_m_comp.rds"))
 saveRDS(f_fan_plot, paste0(save_path, "/centile_plots/", filename, "_f_comp.rds"))
+
+#save pngs
+pheno <- as.character(base_mod$mu.terms[[2]])
+title_base <- paste0(pheno, if (isTRUE(total)) ", controlling for total brain size" else "", " in Split-Half ", test_split)
+for (s in c("m", "f")) {
+  fan <- if (s == "m") m_fan_plot else f_fan_plot
+  fan <- fan + labs(title = title_base,
+                    subtitle = paste0("Sex-Moderated vs. Sex-Stratified: ", if (s == "m") "Male" else "Female"))
+  ggsave(paste0(save_path, "/centile_plots/", filename, "_", s, "_comp.png"), fan,
+         width = 6, height = 4, dpi = 300, bg = "white")
+}
 print("SUCCESS")
