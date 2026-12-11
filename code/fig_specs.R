@@ -100,12 +100,16 @@ save_fig <- function(name, plot, height, width = FIG_W2, dir = "figs", tiff = TR
   pdf_path <- file.path(dir, paste0(name, ".pdf"))
   ggsave(pdf_path, plot, width = width, height = height, units = "in",
          device = cairo_pdf, bg = "white")                       # vector, fonts embedded
+  png_path <- file.path(dir, paste0(name, ".png"))
+  ggsave(png_path, plot, width = width, height = height, units = "in",
+         dpi = 600, device = ragg::agg_png, bg = "white") 
   if (tiff) {
     ggsave(file.path(dir, paste0(name, ".tiff")), plot, width = width, height = height,
            units = "in", dpi = 1200, device = ragg::agg_tiff,
            compression = "lzw", bg = "white")                    # 1200 dpi line art
   }
   invisible(pdf_path)
+  invisible(png_path)
 }
 
 # ---- brain plots (output of plot_cv_brain(return_plt = FALSE)) ----
@@ -245,22 +249,7 @@ layout_fig1 <- function(fan, brain) {
        height = 4.6)
 }
 
-# Fig 2: top row = A fan | B/C sex-difference trajectories;
-#        bottom row = D sex effect, E median dominance, F sigma dominance brain plots
-layout_fig2 <- function(fan, sexdiff, var, sex_brain, dom_brain, sig_brain) {
-  traj <- pg(sexdiff, var, ncol = 1, align = "v", axis = "lr", rel_heights = c(1, 1.1),
-             labels = c("B", "C"))
-  top <- pg(fan, traj, nrow = 1, rel_widths = c(1.2, 1), labels = c("A", ""))
 
-  mf <- c("Female", "Male")
-  bottom <- pg(
-    brain_stack(sex_brain, legend = brain_legend(sex_brain[[2]], "bottom")),
-    brain_stack(dom_brain, legend = brain_legend(dom_brain[[2]], "bottom", end_labels = mf)),
-    brain_stack(sig_brain, legend = brain_legend(sig_brain[[2]], "bottom", end_labels = mf)),
-    nrow = 1, labels = c("D", "E", "F"))
-  list(plot = plot_grid(top, bottom, ncol = 1, rel_heights = c(2.6, 4.8)),
-       height = 7.4)
-}
 
 # Fig 3: top = A group brain plot | B group barplot over C group trajectories, shared legend;
 #        bottom = D silhouette elbow | E cluster medoid trajectories
