@@ -94,18 +94,18 @@ pg <- function(..., label_x = 0, label_y = 1, hjust = 0, vjust = 1) {
 
 # ---- saving ----
 
-save_fig <- function(name, plot, height, width = FIG_W2, dir = "figs", tiff = TRUE) {
+save_fig <- function(name, plot, height, width = FIG_W2, dir = "figs", tiff = TRUE, png_dpi = 300) {
   stopifnot(width <= FIG_W2, height <= FIG_HMAX)
   if (width > FIG_W1 && width < FIG_W2) warning("partial-width figures should be <= ", FIG_W1, " in")
-  pdf_path <- file.path(dir, paste0(name, ".pdf"))
-  ggsave(pdf_path, plot, width = width, height = height, units = "in",
-         device = cairo_pdf, bg = "white")                       # vector, fonts embedded
+  png_path <- file.path(dir, paste0(name, ".png"))
+  ggsave(png_path, plot, width = width, height = height, units = "in",
+         dpi = png_dpi, device = ragg::agg_png, bg = "white")    # preview / drafts
   if (tiff) {
     ggsave(file.path(dir, paste0(name, ".tiff")), plot, width = width, height = height,
            units = "in", dpi = 1200, device = ragg::agg_tiff,
            compression = "lzw", bg = "white")                    # 1200 dpi line art
   }
-  invisible(pdf_path)
+  invisible(png_path)
 }
 
 # ---- brain plots (output of plot_cv_brain(return_plt = FALSE)) ----
@@ -119,7 +119,7 @@ outline_key <- function(sig_fdr, sig, key) {
 # Rebuild a brain plot's fill legend from one of its panels so it gets the figure text sizes
 # (the saved legend grobs were made at ggplot's default 11 pt and can't be restyled).
 #   end_labels: e.g. c("Female", "Male"): colorbar gets 3 ticks (low, middle, high) and the
-#               labels go under the low and high ones
+#               labels go in italics left and right of the bar (horizontal bars only)
 brain_legend <- function(panel, position = c("bottom", "right"), bar_length = 1.3,
                          end_labels = NULL, nrow = NULL, title_position = "top") {
   position <- match.arg(position)
@@ -134,18 +134,7 @@ brain_legend <- function(panel, position = c("bottom", "right"), bar_length = 1.
       b <- b[b >= lim[1] & b <= lim[2]]
       unique(b[c(1, ceiling(length(b) / 2), length(b))])
     }
-    {
-      fmt <- scales::label_comma()
-      sc$labels <- function(b) {
-        lab <- fmt(b)
-        ok <- which(!is.na(b))
-        lo <- ok[which.min(b[ok])]
-        hi <- ok[which.max(b[ok])]
-        lab[lo] <- paste0(lab[lo], "\n", end_labels[1])
-        lab[hi] <- paste0(lab[hi], "\n", end_labels[2])
-        lab
-      }
-    }
+    sc$labels <- scales::label_comma()
     panel <- suppressMessages(panel + sc)
   }
 
@@ -170,7 +159,33 @@ brain_legend <- function(panel, position = c("bottom", "right"), bar_length = 1.
           legend.key.size = unit(0.13, "in"),
           legend.key.spacing.x = unit(4, "pt"),
           legend.margin = margin(0, 0, 0, 0))
-  ggdraw(cowplot::get_legend(p))
+  leg <- cowplot::get_legend(p)
+  if (continuous && horiz && !is.null(end_labels)) leg <- add_bar_end_labels(leg, end_labels)
+  leg
+}
+
+# Put text left and right of a horizontal colorbar, level with the bar.
+#   leg: legend gtable from cowplot::get_legend()
+add_bar_end_labels <- function(leg, labels, pad = unit(3, "pt")) {
+  i <- which(leg$layout$name == "guides")
+  g <- leg$grobs[[i]]
+  bar <- g$layout[g$layout$name == "bar", ]
+  # the pad goes between the text and the bar
+  txt <- function(lab, hjust) {
+    x <- if (hjust == 1) unit(1, "npc") - pad else pad
+    grid::textGrob(lab, x = x, hjust = hjust,
+                   gp = grid::gpar(fontsize = TXT_PT - 1.5, fontfamily = FIG_FONT, fontface = "italic"))
+  }
+  lo <- txt(labels[1], 1)
+  hi <- txt(labels[2], 0)
+  # right side first so the bar's column index still holds when adding the left one
+  g <- gtable::gtable_add_cols(g, pad + grid::grobWidth(hi), pos = bar$r)
+  g <- gtable::gtable_add_grob(g, hi, t = bar$t, l = bar$r + 1, clip = "off", name = "end-hi")
+  g <- gtable::gtable_add_cols(g, grid::grobWidth(lo) + pad, pos = bar$l - 1)
+  g <- gtable::gtable_add_grob(g, lo, t = bar$t, l = bar$l, clip = "off", name = "end-lo")
+  leg$grobs[[i]] <- g
+  leg$widths[leg$layout$l[i]] <- gtable::gtable_width(g)
+  leg
 }
 
 # Change facet row labels of a saved facet_grid plot, e.g. to wrap a strip that doesn't fit.
@@ -193,7 +208,7 @@ relabel_facets <- function(p, map = c("Subcortical Vol" = "Subcortical\nVol")) {
 # Stack the panels of one brain plot (global / cortex / subcortex) into a column.
 #   brain:  list from plot_cv_brain(return_plt = FALSE): panels..., legend grob last
 #   legend: NULL to leave it off (e.g. a shared legend), or a brain_legend() result
-brain_stack <- function(brain, legend = NULL, legend_height = .55) {
+brain_stack <- function(brain, legend = NULL, legend_height = NULL) {
   panels <- lapply(brain[-length(brain)], \(p) relabel_facets(restyle(p, space = FALSE)))
   # facet column labels ("Split B") are redundant inside a figure
   panels[[1]] <- panels[[1]] + theme(strip.text.x = element_blank(),
@@ -207,14 +222,16 @@ brain_stack <- function(brain, legend = NULL, legend_height = .55) {
 # gtables instead gives every row the same panel and strip columns (the widest strip wins),
 # and respect = TRUE keeps each panel's aspect ratio: the panel edges line up exactly.
 # The stack is centred in its cell; stack_height() gives the height that fills a width.
-#   legend_height: inches for the legend row under the panels
-stack_panels <- function(plots, legend = NULL, legend_height = .55) {
+#   legend_height: inches for the legend row under the panels; NULL = the legend's own height
+stack_panels <- function(plots, legend = NULL, legend_height = NULL) {
   g <- do.call(rbind, c(lapply(plots, ggplotGrob), size = "max"))
   # one-line strips would sit centred in the column sized for the widest (two-line) strip:
   # stretch every row strip to the full column so the strips line up too
   for (i in grep("^strip-r", g$layout$name)) g$grobs[[i]]$widths <- unit(1, "null")
   if (!is.null(legend)) {
     leg <- if (inherits(legend, "ggplot")) ggplotGrob(legend) else legend
+    if (is.null(legend_height)) legend_height <- fixed_height(leg)
+    g <- gtable::gtable_add_rows(g, unit(4, "pt"))   # gap between the last panel and the legend
     g <- gtable::gtable_add_rows(g, unit(legend_height, "in"))
     g <- gtable::gtable_add_grob(g, leg, t = nrow(g), l = 1, r = ncol(g),
                                  clip = "off", name = "stack-legend")
@@ -225,6 +242,14 @@ stack_panels <- function(plots, legend = NULL, legend_height = .55) {
 
 # Height (in) a stack_panels() column needs at a given width (in), so a layout can size
 # its row to the stack instead of leaving empty space above and below it.
+# Total height (in) of the non-null rows of a gtable, e.g. a legend
+fixed_height <- function(g) {
+  ragg::agg_png(tempfile(fileext = ".png"))
+  on.exit(grDevices::dev.off())
+  h <- g$heights[grid::unitType(g$heights) != "null"]
+  sum(grid::convertHeight(h, "in", valueOnly = TRUE))
+}
+
 stack_height <- function(g, width) {
   ragg::agg_png(tempfile(fileext = ".png"))
   on.exit(grDevices::dev.off())
