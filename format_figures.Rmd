@@ -18,7 +18,7 @@ if(!require('pacman')) {
 }
 pacman::p_load(data.table, ggplot2, tidyverse, ggrepel, gamlss, ggseg, ggsegExtra, RESI, paletteer, gcplyr, legendry, cowplot, ragg, systemfonts)
 
-devtools::install_github("BGDlab/gamlssTools", force=TRUE)
+devtools::install_github("BGDlab/gamlssTools@dev", force=TRUE)
 library(gamlssTools)
 
 sa_list <- readRDS("./pheno_lists/cortical_surf.rds")
@@ -43,28 +43,11 @@ the panels styled here.
 ```{r}
 source("code/fig_specs.R")   # also defines outline_key(), which the saved brain plots need
 
-birth_line <- geom_vline(xintercept = log(280, base = 10), linewidth = 0.3)
+birth_line <- geom_vline(xintercept = log(280, base = 10), linewidth = 0.3, color = "gray")
 
-
-
-# Fig 3D-E: k-medoid silhouette elbow + medoid trajectories
-fig3_panels <- function(elbow, medoid_df) {
-  list(
-    elbow = restyle(elbow) +
-      labs(y = "Average\nSilhouette Width", x = "Number of Clusters"),
-    medoid = ggplot(medoid_df) +
-      geom_hline(yintercept = 0, color = "gray20", linetype = "dashed", linewidth = 0.3) +
-      geom_line(aes(x = age_days, y = centile_M_minus_F_z, color = as.factor(cluster), group = pheno)) +
-      facet_wrap(~cluster_label, nrow = 1) +
-      theme_fig(theme_minimal) +
-      scale_color_manual(values = c("2" = "#FA9A16", "1" = "#1676FA")) +
-      theme(legend.position = "none") +
-      reformat_x(medoid_df$age_days, simplified = TRUE) +
-      labs(y = "Sex Difference in Median", x = "Age (years)")
-  )
-}
-
-
+#trying new ggtheme
+FIG_THEME   <- theme_minimal
+BRAIN_THEME <- theme_minimal
 ```
 
 #FIGURE 1: Age-by-Sex Effects
@@ -99,7 +82,7 @@ sGMV_fan_raw <- make_centile_fan(gamlssModel=test_mod,
 
 # format
 panels1 <- list(sGMV_fan_raw  +
-         theme_fig() +
+         theme_fig(theme_minimal) +
          theme(legend.position = "bottom", legend.box = "vertical",
                legend.spacing.y = unit(0, "pt"), legend.margin = margin(0, 0, 0, 0)) +
          labs(x = "Age (years)", y = "Subcortical Gray Matter Volume (mm\u00b3)") +
@@ -209,7 +192,7 @@ layout_fig2 <- function(fan, sexdiff, var, sex_brain, dom_brain, sig_brain) {
     brain_stack(sig_brain, legend = brain_legend(sig_brain[[2]], "bottom", end_labels = mf)),
     nrow = 1, labels = c("D", "E", "F"))
   list(plot = plot_grid(top, bottom, ncol = 1, rel_heights = c(2.6, 4.8)),
-       height = 7.4)
+       height = 7.8)
 }
 fig2 <- layout_fig2(panels2$fan, panels2$sexdiff, panels2$var, sex_plt, sex_dom, sig_sex_dom)
 save_fig("fig2", fig2$plot, height = fig2$height)
@@ -227,7 +210,7 @@ cent_group <- readRDS("figs/ggobjs/cent_groups_brain_B.rds")
 medoid trajectories
 
 ```{r}
-kmed_list <- readRDS(paste0(base_path,"figs/ggobjs/median_kmedoid_clust_B.rds"))
+kmed_list <- readRDS(paste0(base_path,"figs/ggobjs/median_kmedoid_clust_B_main.rds"))
 medoids <- kmed_list[[3]]
 
 medoid_df <- kmed_list[[1]] %>%
@@ -238,10 +221,36 @@ medoid_df %>%
   group_by(pheno) %>%
   summarise(cluster = unique(cluster))
 
-panels3 <- fig3_panels(kmed_list[[2]], medoid_df)
+panels3 <- list(
+    elbow = restyle(kmed_list[[2]]) +
+      labs(y = "Average\nSilhouette Width", x = "Number of Clusters"),
+    medoid = ggplot(medoid_df) +
+      geom_hline(yintercept = 0, color = "gray20", linetype = "dashed", linewidth = 1) +
+      geom_line(aes(x = age_days, y = centile_M_minus_F_agez, color = as.factor(cluster), group = pheno)) +
+      #facet_wrap(~cluster_label, nrow = 1) +
+      theme_fig(theme_minimal) +
+      scale_color_manual(values = c("2" = "#FA9A16", "1" = "#1676FA")) +
+      theme(legend.position = "none") +
+      reformat_x(medoid_df$age_days, simplified = TRUE) +
+      labs(y = "Sex Difference in Median", x = "Age (years)")
+  )
 ```
 
 ```{r}
+# Fig 3: top = A group brain plot | B group barplot over C group trajectories, shared legend;
+#        bottom = D silhouette elbow | E cluster medoid trajectories
+layout_fig3 <- function(group_brain, barplot, traj, elbow, medoid) {
+  leg <- brain_legend(barplot, "bottom", nrow = 2, title_position = "left")
+  traj <- suppressMessages(restyle(traj) + reformat_x(simplified = TRUE))
+  right <- pg(restyle(barplot) + theme(legend.position = "none"), traj,
+              ncol = 1, rel_heights = c(1, 1.2), align = "v", axis = "l", labels = c("B", "C"))
+  top <- pg(brain_stack(group_brain), right, nrow = 1, rel_widths = c(1, 2.5), labels = c("A", ""))
+  bottom <- pg(restyle(elbow), restyle(medoid), nrow = 1, rel_widths = c(1, 2.1),
+               labels = c("D", "E"))
+  list(plot = plot_grid(top, leg, bottom, ncol = 1, rel_heights = c(4.1, .4, 1.8)),
+       height = 6.4)
+}
+
 fig3 <- layout_fig3(cent_group, barplot, cent_traj_group, panels3$elbow, panels3$medoid)
 save_fig("fig3", fig3$plot, height = fig3$height)
 ```
@@ -253,13 +262,38 @@ save_fig("fig3", fig3$plot, height = fig3$height)
 dx_brain_plt <- readRDS("figs/ggobjs/dx_totalFALSE_brain_plt.rds")
 
 #global pheno boxplots
-dx_bxplt <- readRDS("figs/ggobjs/dx_bxplt.rds")
+dx_bxplt <- readRDS("figs/ggobjs/dx_totalFALSE_bxplt.rds")
 
 #change bar plots
 cent_disagree_plt <- readRDS("figs/ggobjs/cent_disagree_bar_plt.rds")
 ```
 
 ```{r}
+# Fig 5: A = case-control brain plot (one column per diagnosis) + legend;
+#        B = global-phenotype boxplots | C = model-disagreement bars, side by side
+#        (each re-faceted to `ncol` columns so the angled tick labels have room)
+layout_fig5 <- function(dx_brain, boxplot, disagree, ncol = 2) {
+  leg <- brain_legend(dx_brain[[1]], "right", bar_length = 1.2)
+  # six columns make the subcortex row too short for "Subcortical" on one line
+  brain <- stack_panels(list(restyle(dx_brain[[1]], space = FALSE, base = BRAIN_THEME),
+                            relabel_facets(restyle(dx_brain[[2]], space = FALSE, base = BRAIN_THEME),
+                                           c("Subcortical Vol" = "Subcort.\nVol"))))
+  brain <- gtable::gtable_add_rows(brain, unit(6, "pt"), pos = 0)   # room for "A"
+  brain <- gtable::gtable_add_rows(brain, unit(4, "pt"))            
+  top <- plot_grid(brain, leg, nrow = 1, rel_widths = c(1, .08))
+
+  boxplot <- set_text_size(rewrap(restyle(boxplot), ncol)) +
+    theme(legend.position = "bottom")
+  disagree <- rewrap(restyle(disagree), ncol) +
+    theme(legend.position = "bottom") +
+    labs(fill = "Brain Chart Model")
+  # same facet grid in both, so align their panel rows
+  bottom <- pg(boxplot, disagree, nrow = 1, align = "h", axis = "tb", labels = c("B", "C"))
+
+  list(plot = pg(top, bottom, ncol = 1, rel_heights = c(1, 1), labels = c("A", "")),
+       height = 6)
+}
+
 fig5 <- layout_fig5(dx_brain_plt, dx_bxplt, cent_disagree_plt)
 save_fig("fig5", fig5$plot, height = fig5$height)
 ```

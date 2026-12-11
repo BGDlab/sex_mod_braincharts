@@ -291,45 +291,19 @@ stack_height <- function(g, width) {
   fixed(g$heights, grid::convertHeight) + w_null * sum(as.numeric(g$heights[is_null(g$heights)]))
 }
 
-# ---- figure layouts (all 7.25 in wide) ----
-# Each returns list(plot = , height = ) so save_fig() gets the height the layout was tuned for.
-
-# Fig 1: A = centile fan | B = age-by-sex brain plot + vertical legend
-layout_fig1 <- function(fan, brain) {
-  leg <- brain_legend(brain[[2]], "right", bar_length = 1.2)
-  right <- plot_grid(brain_stack(brain), leg, nrow = 1, rel_widths = c(1, .3))
-  list(plot = pg(fan, right, nrow = 1, rel_widths = c(1.45, 1), labels = c("A", "B")),
-       height = 4.6)
+#re-set n rows/cols in faceted plots
+rewrap <- function(p, ncol) {
+  if (!inherits(p$facet, "FacetWrap")) return(p)
+  prm <- p$facet$params
+  free <- c("fixed", "free_x", "free_y", "free")[1 + prm$free$x + 2 * prm$free$y]
+  p + facet_wrap(prm$facets, ncol = ncol, scales = free, labeller = prm$labeller)
 }
 
-
-
-# Fig 3: top = A group brain plot | B group barplot over C group trajectories, shared legend;
-#        bottom = D silhouette elbow | E cluster medoid trajectories
-layout_fig3 <- function(group_brain, barplot, traj, elbow, medoid) {
-  leg <- brain_legend(barplot, "bottom", nrow = 2, title_position = "left")
-  traj <- suppressMessages(restyle(traj) + reformat_x(simplified = TRUE))
-  right <- pg(restyle(barplot) + theme(legend.position = "none"), traj,
-              ncol = 1, rel_heights = c(1, 1.2), align = "v", axis = "l", labels = c("B", "C"))
-  top <- pg(brain_stack(group_brain), right, nrow = 1, rel_widths = c(1, 2.1), labels = c("A", ""))
-  bottom <- pg(restyle(elbow), restyle(medoid), nrow = 1, rel_widths = c(1, 2.1),
-               labels = c("D", "E"))
-  list(plot = plot_grid(top, leg, bottom, ncol = 1, rel_heights = c(4.1, .4, 1.9)),
-       height = 6.4)
-}
-
-# Fig 5: A = case-control brain plot (one column per diagnosis) + legend;
-#        B = global-phenotype boxplots; C = model-disagreement bars (full width each)
-layout_fig5 <- function(dx_brain, boxplot, disagree) {
-  leg <- brain_legend(dx_brain[[1]], "right", bar_length = 1.2)
-  # six columns make the subcortex row too short for "Subcortical" on one line
-  brain <- stack_panels(list(restyle(dx_brain[[1]], space = FALSE, base = BRAIN_THEME),
-                            relabel_facets(restyle(dx_brain[[2]], space = FALSE, base = BRAIN_THEME),
-                                           c("Subcortical Vol" = "Subcort.\nVol"))))
-  brain <- gtable::gtable_add_rows(brain, unit(10, "pt"), pos = 0)  # room for "A"
-  top <- plot_grid(brain, leg, nrow = 1, rel_widths = c(1, .1))
-  disagree <- restyle(disagree) + theme(legend.position = "right")
-  list(plot = pg(top, restyle(boxplot), disagree, ncol = 1,
-                 rel_heights = c(3, 2.45, 1.95), labels = c("A", "B", "C")),
-       height = 7.4)
+# geom_text()/geom_label() size is in mm, not pt (the saved Fig 5B uses size = 4, ~11 pt):
+# set it to `pt`. Edits the layers in place, so only use on a plot just loaded from RDS.
+set_text_size <- function(p, pt = TXT_PT) {
+  for (l in p$layers) {
+    if (inherits(l$geom, c("GeomText", "GeomLabel"))) l$aes_params$size <- pt / .pt
+  }
+  p
 }
