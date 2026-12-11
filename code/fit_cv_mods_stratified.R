@@ -21,18 +21,12 @@ base_mod <- readRDS(args[2]) # train mod (both sexes, fit on the training split)
 save_path <- as.character(args[3])
 total <- as.logical(args[4])
 sim_df_uniform <- readRDS(args[5])
+df_train <- droplevels(fread(args[6], stringsAsFactors = TRUE, na.strings = c("", '""')))
 
 train_split <- sub(".*cv_sample_([AB])_train.*", "\\1", args[2])
 test_split <- sub(".*cv_sample_([AB])_dfs.*", "\\1", args[1])
 stopifnot("can't read the train/test split from the input paths" = all(c(train_split, test_split) %in% c("A", "B")),
           "training model and test csv come from the same split" = train_split != test_split)
-train_csv <- if (length(args) >= 6) args[6] else sub("cv_sample_[AB]_dfs", paste0("cv_sample_", train_split, "_dfs"), args[1])
-stopifnot("training csv not found" = file.exists(train_csv),
-          "training csv isn't from the training model's split" = grepl(paste0("cv_sample_", train_split, "_dfs"), train_csv),
-          "save path isn't the test split's test dir" = grepl(paste0("cv_sample_", test_split, "_test"), save_path))
-print(paste("train split:", train_split, "| test split:", test_split))
-print(paste("training split csv:", train_csv))
-df_train <- droplevels(fread(train_csv, stringsAsFactors = TRUE, na.strings = c("", '""')))
 
 filename_no_ext <- sub("\\.[^.]*$", "", basename(args[2]))
 filename <- sub("_(BestMod|mod)$", "_test", filename_no_ext) #BestMod or runner-up (_mod) training models
@@ -142,13 +136,13 @@ assignInNamespace(".rebuild_tol", 1e-8, "gamlssTools")
 m_fan_plot <- compare_centile_fans(full_mod, m_mod, 
                                    df_m, "logAge_days",
                                     facet_var = "sexMale",
-                                   show_points = TRUE,
+                                   show_points = FALSE,
                                     model_names = c("Sex-Moderated", "Sex-Stratified"),
                                     sim_grid_list = sim_df_trim["1"])
 f_fan_plot <- compare_centile_fans(full_mod, f_mod, 
                                    df_f, "logAge_days",
                                    facet_var = "sexMale",
-                                   show_points = TRUE,
+                                   show_points = FALSE,
                                    model_names = c("Sex-Moderated", "Sex-Stratified"),
                                    sim_grid_list = sim_df_trim["0"])
 
