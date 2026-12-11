@@ -60,13 +60,16 @@ for (s in c("m", "f")) {
   print(paste0("N ", s, ": train = ", nrow(train_sex[[s]]), ", test = ", nrow(test_sex[[s]])))
 }
 
-#fit (or load) one sex's model on `d`
+#fit (or load) one sex's model on `d`; returns NULL (with a message) if it doesn't fit, so the other sex can carry on
 fit_strat <- function(file, d, og_mod, ...) {
   mod <- load_saved_mod(file)
   if (is.null(mod)) {
     assign("df", d, envir = globalenv())
     mod <- gamlss_lambda_rep(og_mod, n.cyc=1800, ...)
-    if (is.null(mod)) stop("model fitting failed: ", basename(file))
+    if (is.null(mod)) {
+      message("model fitting failed: ", basename(file))
+      return(NULL)
+    }
     print(paste("saving to", file))
     saveRDS(mod, file=file)
   }
@@ -75,19 +78,30 @@ fit_strat <- function(file, d, og_mod, ...) {
   mod
 }
 
+sexes <- c("m", "f")
+sex_label <- c(m = "Male", f = "Female")
+sim_key <- c(m = "1", f = "0") #sexMale level of each sex's sim grid
+
 #STEP 1: TRAINING SPLIT - drop the sex terms (pvc + sexEffect)
 train_dir <- dirname(args[2])
 train_mods <- list()
-for (s in c("m", "f")) {
-  train_mods[[s]] <- fit_strat(file.path(train_dir, paste0(filename_no_ext, "_", s, "_strat_train.rds")),
-                               train_sex[[s]], base_mod, null_mod="allSex", keep_lambdas=FALSE)
+for (s in sexes) {
+  train_mods[s] <- list(fit_strat(file.path(train_dir, paste0(filename_no_ext, "_", s, "_strat_train.rds")),
+                                  train_sex[[s]], base_mod, null_mod="allSex", keep_lambdas=FALSE))
 }
 
 #STEP 2: TEST SPLIT - refit each sex's training model with its lambdas fixed, as fit_cv_mods_test.R does
+#(skipped for a sex whose training model didn't fit)
 test_mods <- list()
-for (s in c("m", "f")) {
-  test_mods[[s]] <- fit_strat(paste0(save_path, "/model_objs/", filename, "_", s, "_strat_mod.rds"),
-                              test_sex[[s]], train_mods[[s]], null_mod="false", keep_lambdas=TRUE)
+for (s in sexes) {
+  if (is.null(train_mods[[s]])) {
+    message("no ", sex_label[[s]], " training model - skipping its test fit")
+    test_mods[s] <- list(NULL)
+    next
+  }
+  test_mods[s] <- list(fit_strat(paste0(save_path, "/model_objs/", filename, "_", s, "_strat_mod.rds"),
+                                 test_sex[[s]], train_mods[[s]], null_mod="false", keep_lambdas=TRUE))
+  if (is.null(test_mods[[s]])) next
 
   #lambdas should carry over unchanged
   print(paste0(s, " lambdas (train, then test):"))
@@ -99,9 +113,14 @@ for (s in c("m", "f")) {
     if (!is.null(l_train)) stopifnot(abs(l_train - l_test) < 0.01)
   }
 }
-m_mod <- test_mods$m
-f_mod <- test_mods$f
 if (exists("df", envir = globalenv(), inherits = FALSE)) rm(df, envir = globalenv())
+
+#carry on with whichever sexes fit; fail only if neither did
+fitted <- sexes[vapply(sexes, function(s) !is.null(test_mods[[s]]), logical(1))]
+failed <- setdiff(sexes, fitted)
+if (length(fitted) == 0) stop("model fitting failed in both sexes")
+if (length(failed) > 0) warning("no stratified model for ", paste(sex_label[failed], collapse = " & "),
+                                "; continuing with ", paste(sex_label[fitted], collapse = " & "))
 
 #CENTILES CDF
 df_full <- df_full %>%
@@ -118,13 +137,11 @@ df_full <- df_full %>%
   ))
 
 #centiles
-results_m <- cent_cdf(m_mod, df_full[sex=="Male",], plot=FALSE, group=c("sex", "age_grp"))
-results_m$model <- "male_stratified"
-results_f <- cent_cdf(f_mod, df_full[sex=="Female",], plot=FALSE, group=c("sex", "age_grp"))
-results_f$model <- "female_stratified"
-
-#centiles
-results_df <- rbind(results_m, results_f)
+results_df <- do.call(rbind, lapply(fitted, function(s) {
+  res <- cent_cdf(test_mods[[s]], filter(df_full, sex == sex_label[[s]]), plot=FALSE, group=c("sex", "age_grp"))
+  res$model <- paste0(tolower(sex_label[[s]]), "_stratified")
+  res
+}))
 fwrite(results_df, file=paste0(save_path, "/cent_csvs/", filename, "_stratified_centiles.csv"))
 
 #PLOT TOGETHER
@@ -139,30 +156,27 @@ sim_df_trim <- lapply(sim_df_uniform, function(d)
   d[d$logAge_days >= x_lims[1] & d$logAge_days <= x_lims[2], ])
 
 assignInNamespace(".rebuild_tol", 1e-8, "gamlssTools")
-m_fan_plot <- compare_centile_fans(full_mod, m_mod, 
-                                   df_m, "logAge_days",
-                                    facet_var = "sexMale",
-                                   show_points = FALSE,
-                                    model_names = c("Sex-Moderated", "Sex-Stratified"),
-                                    sim_grid_list = sim_df_trim["1"])
-f_fan_plot <- compare_centile_fans(full_mod, f_mod, 
-                                   df_f, "logAge_days",
-                                   facet_var = "sexMale",
-                                   show_points = FALSE,
-                                   model_names = c("Sex-Moderated", "Sex-Stratified"),
-                                   sim_grid_list = sim_df_trim["0"])
-
-saveRDS(m_fan_plot, paste0(save_path, "/centile_plots/", filename, "_m_comp.rds"))
-saveRDS(f_fan_plot, paste0(save_path, "/centile_plots/", filename, "_f_comp.rds"))
-
-#save pngs
 pheno <- as.character(base_mod$mu.terms[[2]])
 title_base <- paste0(pheno, if (isTRUE(total)) ", controlling for total brain size" else "", " in Split-Half ", test_split)
-for (s in c("m", "f")) {
-  fan <- if (s == "m") m_fan_plot else f_fan_plot
+for (s in fitted) {
+  fan <- compare_centile_fans(full_mod, test_mods[[s]],
+                              test_sex[[s]], "logAge_days",
+                              facet_var = "sexMale",
+                              show_points = FALSE,
+                              model_names = c("Sex-Moderated", "Sex-Stratified"),
+                              sim_grid_list = sim_df_trim[sim_key[[s]]])
+  saveRDS(fan, paste0(save_path, "/centile_plots/", filename, "_", s, "_comp.rds"))
+
+  #save png
   fan <- fan + labs(title = title_base,
-                    subtitle = paste0("Sex-Moderated vs. Sex-Stratified: ", if (s == "m") "Male" else "Female"))
+                    subtitle = paste0("Sex-Moderated vs. Sex-Stratified: ", sex_label[[s]]))
   ggsave(paste0(save_path, "/centile_plots/", filename, "_", s, "_comp.png"), fan,
          width = 6, height = 4, dpi = 300, bg = "white")
 }
-print("SUCCESS")
+
+if (length(failed) > 0) {
+  print(paste0("SUCCESS (", paste(sex_label[fitted], collapse = " & "), " only; ",
+               paste(sex_label[failed], collapse = " & "), " failed to fit)"))
+} else {
+  print("SUCCESS")
+}
