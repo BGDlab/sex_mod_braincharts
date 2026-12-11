@@ -155,7 +155,8 @@ title_base <- paste0(pheno, if (isTRUE(total)) ", controlling for total brain si
 for (s in c("m", "f")) {
   fan <- if (s == "m") m_fan_plot else f_fan_plot
   fan <- fan + labs(title = title_base,
-                    subtitle = paste0("Sex-Moderated vs. Sex-Stratified: ", if (s == "m") "Male" else "Female"))
+                    subtitle = paste0("Sex-Moderated vs. Sex-Stratified: ", if (s == "m") "Male" else "Female")) +
+    theme_linedraw()
   ggsave(paste0(save_path, "/centile_plots/", filename, "_", s, "_comp.png"), fan,
          width = 6, height = 4, dpi = 300, bg = "white")
 }
