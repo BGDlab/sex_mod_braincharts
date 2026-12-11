@@ -102,8 +102,9 @@ do
           continue
         fi
 
-        #skip finished phenos if rerunning (female comparison plot is the last output)
-        if [[ "$rerun" == "TRUE" && -f "$save_path/centile_plots/${filename}_f_comp.rds" ]]; then
+        #skip finished phenos if rerunning (female comparison png is the last output; jobs that finished before the
+        #pngs were added rerun, but load their saved models instead of refitting)
+        if [[ "$rerun" == "TRUE" && -f "$save_path/centile_plots/${filename}_f_comp.png" ]]; then
           echo "Skipping $pheno_line (total$total, test $split): stratified outputs found"
           continue
         fi
