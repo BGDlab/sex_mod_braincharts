@@ -35,6 +35,13 @@ LINE_MIN <- 0.28 / (.pt * 0.75)
 
 # ---- themes ----
 
+# Base ggplot themes. Change them after sourcing this file, e.g. BRAIN_THEME <- theme_linedraw
+#   FIG_THEME:   plots built in format_figures.Rmd (theme_fig()) and the saved non-brain plots
+#   BRAIN_THEME: the saved plot_cv_brain() panels (theme_linedraw gives them borders and black
+#                strips; theme_minimal drops both)
+FIG_THEME   <- theme_minimal
+BRAIN_THEME <- theme_minimal
+
 # room above each panel for its letter
 label_space <- theme(plot.margin = margin(10, 4, 4, 4))
 
@@ -44,7 +51,7 @@ fig_grid <- theme(panel.grid.major = element_line(linewidth = LINE_MIN, colour =
                   panel.grid.minor = element_line(linewidth = LINE_MIN, colour = "gray93"))
 
 # for plots built in format_figures.Rmd
-theme_fig <- function(base = theme_linedraw) {
+theme_fig <- function(base = FIG_THEME) {
   base(base_size = TXT_PT, base_family = FIG_FONT) +
     theme(plot.title = element_blank(),
           legend.key.size = unit(0.15, "in"),
@@ -60,9 +67,30 @@ fig_text <- theme(text = element_text(size = TXT_PT, family = FIG_FONT),
                   legend.margin = margin(0, 0, 0, 0),
                   plot.title = element_blank())
 
+# The theme elements a saved plot set itself: those that differ from the complete theme it was
+# built on (`from`, at the plot's own base size). If it was built on some other theme, more
+# elements differ and all of them are kept, so that plot keeps its look.
+own_theme <- function(th, from = theme_linedraw) {
+  # compare element properties: identical() on whole elements fails after an RDS round trip
+  flat <- function(e) if (S7::S7_inherits(e)) c(list(class(e)), lapply(S7::props(e), flat)) else e
+  ref <- from(base_size = th$text$size %||% 11)
+  keep <- Filter(\(k) !identical(flat(th[[k]]), flat(ref[[k]])), names(th))
+  do.call(theme, setNames(lapply(keep, \(k) th[[k]]), keep))
+}
+
+# Rebuild a saved plot on another base theme, keeping the changes the plot made itself
+# (hidden axes, legend position, angled labels, ...)
+swap_base <- function(p, base, from = theme_linedraw) {
+  own <- if (isTRUE(attr(p$theme, "complete"))) own_theme(p$theme, from) else p$theme
+  p + base(base_size = TXT_PT, base_family = FIG_FONT) + own
+}
+
 # add fig_text to ggplots only (legend grobs can't take a theme); space = room for a panel letter
-restyle <- function(p, space = TRUE) {
+#   base: base theme to put the plot on (FIG_THEME; brain panels use BRAIN_THEME)
+#   from: the base theme the saved plot was built on
+restyle <- function(p, space = TRUE, base = FIG_THEME, from = theme_linedraw) {
   if (!inherits(p, "ggplot")) return(p)
+  if (!identical(base, from)) p <- swap_base(p, base, from)
   p <- p + fig_text
   # restyle only gridlines the plot shows (brain panels turn them off)
   shown <- function(el) {
@@ -209,7 +237,7 @@ relabel_facets <- function(p, map = c("Subcortical Vol" = "Subcortical\nVol")) {
 #   brain:  list from plot_cv_brain(return_plt = FALSE): panels..., legend grob last
 #   legend: NULL to leave it off (e.g. a shared legend), or a brain_legend() result
 brain_stack <- function(brain, legend = NULL, legend_height = NULL) {
-  panels <- lapply(brain[-length(brain)], \(p) relabel_facets(restyle(p, space = FALSE)))
+  panels <- lapply(brain[-length(brain)], \(p) relabel_facets(restyle(p, space = FALSE, base = BRAIN_THEME)))
   # facet column labels ("Split B") are redundant inside a figure
   panels[[1]] <- panels[[1]] + theme(strip.text.x = element_blank(),
                                      strip.background.x = element_blank())
@@ -306,8 +334,8 @@ layout_fig3 <- function(group_brain, barplot, traj, elbow, medoid) {
 layout_fig5 <- function(dx_brain, boxplot, disagree) {
   leg <- brain_legend(dx_brain[[1]], "right", bar_length = 1.2)
   # six columns make the subcortex row too short for "Subcortical" on one line
-  brain <- stack_panels(list(restyle(dx_brain[[1]], space = FALSE),
-                            relabel_facets(restyle(dx_brain[[2]], space = FALSE),
+  brain <- stack_panels(list(restyle(dx_brain[[1]], space = FALSE, base = BRAIN_THEME),
+                            relabel_facets(restyle(dx_brain[[2]], space = FALSE, base = BRAIN_THEME),
                                            c("Subcortical Vol" = "Subcort.\nVol"))))
   brain <- gtable::gtable_add_rows(brain, unit(10, "pt"), pos = 0)  # room for "A"
   top <- plot_grid(brain, leg, nrow = 1, rel_widths = c(1, .1))
