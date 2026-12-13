@@ -126,7 +126,8 @@ LR.df_plot <- LR.df2 %>%
   ungroup() %>%
   mutate(sig_fdr = ifelse(p.val_fdr <=0.05, TRUE, FALSE)) %>%
   mutate(sig_fsq = ifelse(sig_fdr==TRUE, fsq, NA),
-         sig_resi = ifelse(sig_fdr==TRUE, resi, NA))
+         sig_resi = ifelse(sig_fdr==TRUE, resi, NA),
+         sig_r2 = ifelse(sig_fdr==TRUE, pseudo_r2, NA))
 
 #confirm
 stopifnot(LR.df_plot %>% filter(full_dev > null_dev, p.val_fdr <= 0.05) %>% nrow() == 0)
@@ -169,7 +170,10 @@ all_sum <- LR.df_plot %>%
             n=n(),
             mean_s = mean(sig_resi, na.rm=T),
             min_s = min(sig_resi, na.rm=T),
-            max_s = max(sig_resi, na.rm=T)) %>%
+            max_s = max(sig_resi, na.rm=T),
+            mean_r2 = mean(sig_r2, na.rm=T),
+            min_r2 = min(sig_r2, na.rm=T),
+            max_r2 = max(sig_r2, na.rm=T)) %>%
   ungroup() %>%
   mutate(pct_sig = (n_sig/n)*100,
          analysis = case_when(
@@ -183,7 +187,7 @@ all_sum <- LR.df_plot %>%
            total == TRUE & effect=="sex_age" ~ "size-corrected age-by-sex",
            total == TRUE & effect=="sex_all" ~ "size-corrected sex effect",
          )) %>%
-  select(tested, analysis, cv_sample, n_sig, n, mean_s, min_s, max_s, pct_sig)
+  select(tested, analysis, cv_sample, n_sig, n, mean_s, min_s, max_s, mean_r2, min_r2, max_r2, pct_sig)
 all_sum 
 
 #look at just CT for age2plus
@@ -226,13 +230,8 @@ LR.df_uncor <- LR.df_plot %>%
   dplyr::filter(total==FALSE) %>%
   filter_sensitivity() #remove sensitivity analysis rows
 
-LR.df_uncor %>%
-  group_by(cv_sample) %>%
-  summarise(n_sig = sum(sig_fdr==TRUE),
-            n=n(),
-            mean_s = mean(sig_resi, na.rm=T),
-            mean_fsq = mean(sig_fsq, na.rm=T)) %>%
-  mutate(pct_sig = (n_sig/n)*100)
+all_sum %>% 
+  filter(analysis=="main" & tested == "age-by-sex")
 
 ggplot(LR.df_uncor) +
   geom_histogram(aes(x=sig_resi, fill=pheno_cat), position='identity', alpha=0.6) +
@@ -240,6 +239,7 @@ ggplot(LR.df_uncor) +
 
 range(LR.df_uncor$sig_fsq, na.rm=T)
 range(LR.df_uncor$sig_resi, na.rm=T)
+range(LR.df_uncor$pseudo_r2, na.rm=T)
 
 #NS regions
 LR.df_uncor %>% filter(sig_fdr==FALSE) %>%
@@ -407,15 +407,8 @@ LR.df_tot <- LR.df_plot %>%
   dplyr::filter(total==TRUE & effect=="sex_age") %>%
   filter_sensitivity()
 
-LR.df_tot %>%
-group_by(cv_sample) %>%
-  summarise(n_sig = sum(sig_fdr==TRUE),
-            n=n(),
-            mean_fsq = mean(sig_fsq, na.rm=T),
-            mean_s = mean(sig_resi, na.rm=T),
-            min_s = min(sig_resi, na.rm=T),
-            max_s = max(sig_resi, na.rm=T)) %>%
-  mutate(pct_sig = (n_sig/n)*100)
+all_sum %>% 
+  filter(analysis=="main" & tested == "size-corrected age-by-sex")
 
 ggplot(LR.df_tot) +
   geom_histogram(aes(x=sig_resi, fill=pheno_cat), position='identity', alpha=0.6) +
@@ -540,6 +533,9 @@ ggsave("figs/supplement/resi_tbv_runnerup.png", full_plt_uncor, dpi=600, height=
 LR.df_tot_sex <- LR.df_plot %>%
   dplyr::filter(total==TRUE & effect=="sex_all") %>%
   filter_sensitivity()
+
+all_sum %>% 
+  filter(analysis=="main" & tested == "size-corrected sex effect")
 
 table(LR.df_tot_sex$sig_fdr, LR.df_tot_sex$cv_sample)
 
@@ -691,7 +687,7 @@ save out csv with all significance tests
 
 ```{r}
 LR_table <- LR.df_plot %>%
-  select(total, effect, weighted, age2plus, runnerup, pheno_cat, pheno, cv_sample, chi, df, p_val, fsq, resi, p.val_fdr, sig_fdr,
+  select(total, effect, weighted, age2plus, runnerup, pheno_cat, pheno, cv_sample, chi, df, p_val, fsq, resi, pseudo_r2, p.val_fdr, sig_fdr,
          all_of(demo_cols)) %>% #age (days, incl. 280d gestation) & sex of the data each test model was fit on
   rename(total_size_covar = total,
          effect_tested = effect,
@@ -709,6 +705,7 @@ fwrite(LR_table, "figs/supplement/significance_test_results.csv")
 
 ```{r}
 paths <- Sys.glob(file.path(test_path, "cent_csvs/*_centiles.csv"))
+paths <- paths[!stringr::str_detect(paths, "weight|age2plus")]
 
 # Read all matching CSVs
 output_fread <- lapply(paths, fread)
@@ -720,11 +717,11 @@ length(output_fread)
 
 centile_df <- bind_rows(output_fread, .id="file") %>%
   mutate(cv_sample = stringr::str_extract(file, "(?<=cv_sample_)[A-Za-z]+(?=_test)"),
-          pheno = stringr::str_remove(basename(file), "_(mu|none|both|all|fs|total).*$"),
+         pheno = stringr::str_remove(basename(file), "_(mu|none|both|all|fs|total).*$"),
          total = stringr::str_extract(file, "(?<=total)(TRUE|FALSE)"),
          weighted  = stringr::str_detect(file, "weight"),
          age2plus = stringr::str_detect(file, "age2plus"),
-         runnerup = stringr::str_detect(file, "runnerup"))%>%
+         runnerup = stringr::str_detect(file, "runnerup")) %>%
   dplyr::select(!file)
 
 stopifnot(all_of(unique(centile_df$pheno) %in% pheno_list))
@@ -748,7 +745,10 @@ centile_df_table <- centile_df %>%
          surfhole_weighted = weighted,
          age_range_years = age_grp,
          idp = pheno) %>%
-  mutate(model = ifelse(model=="full", "full (age-varying sex effect)", "null (sex intercept)"))
+  mutate(model = case_when(
+    model=="full" ~ "full (age-varying sex effect)",
+    model == "null" ~ "null (sex intercept)",
+    TRUE ~ model))
 
 fwrite(centile_df_table, "figs/supplement/centile_coverage.csv")
 ```
@@ -759,7 +759,8 @@ plot
 centile_df_plt <- centile_df %>%
   tidyr::pivot_longer(cols = ends_with("%"), 
   names_to = "fitted", values_to = "empirical") %>%
-  mutate(fitted = as.numeric(sub("%", "", fitted, fixed = TRUE))/100,
+  mutate(fitted = as.numeric(sub("%", "", fitted, fixed = TRUE)),
+         empirical = empirical*100,
          age_grp = fct_relevel(age_grp, "3 and younger", 
                                "3 - 10",
                                "10 - 20",
@@ -769,6 +770,7 @@ centile_df_plt <- centile_df %>%
                                "80 and older"))
 
 cent_boxplot_main <- centile_df_plt %>% 
+  filter(model == "full" | model == "null") %>%
   dplyr::filter(total == FALSE) %>%
   filter_sensitivity() %>%
   ggplot(aes(x = factor(fitted), y = empirical - fitted, color = model)) +
@@ -776,7 +778,8 @@ cent_boxplot_main <- centile_df_plt %>%
   geom_boxplot(outlier.size = 0.4) +
   scale_color_manual(labels = c("full" = "Sex-Moderated", "null" = "Sex-Intercept Only"),
                         values = c("full" = "#2f944c",
-                                   "null" = "#962f78"))+
+                                   "null" = "#962f78")) +
+  scale_x_discrete(labels = function(x) paste0(x, "%")) +
   ggh4x::facet_nested(
     cv_sample + sex ~ age_grp,
     nest_line = element_line(linetype = 1)
@@ -789,6 +792,7 @@ ggsave("figs/supplement/cent_cdf_uncorrected.png", cent_boxplot_main, dpi=600, h
 cent_boxplot_main
 
 centile_df_plt %>% 
+  filter(model == "full" | model == "null") %>%
   dplyr::filter(total == TRUE) %>%
   filter_sensitivity() %>%
   ggplot(aes(x = factor(fitted), y = empirical - fitted, color = model)) +
@@ -803,4 +807,58 @@ centile_df_plt %>%
   ) +
   theme_bw() +
   labs(x="Fitted Centile", y="Empirical - Fitted Centile")
+```
+compare with sex-stratified models
+
+```{r}
+cent_boxplot_strat <- centile_df_plt %>%
+  filter(pheno %in% global_list) %>%
+  filter(model %in% c("full", "male_stratified", "female_stratified")) %>%
+  filter(total==FALSE) %>%
+  filter_sensitivity() %>%
+  ggplot(aes(x = factor(fitted), y = empirical - fitted, color = model)) +
+  geom_hline(yintercept = 0, color = "gray") +
+  geom_boxplot(outlier.size = 0.4) +
+  scale_color_manual(labels = c("full" = "Sex-Moderated", 
+                                "female_stratified" = "Sex-Stratified (Female Only)",
+                                "male_stratified" = "Sex-Stratified (Male Only)"),
+                        values = c("full" = "#2f944c",
+                                   "female_stratified" = "#c05f0d",
+                                   "male_stratified" = "#38688D")) +
+  scale_x_discrete(labels = function(x) paste0(x, "%")) +
+  ggh4x::facet_nested(
+    cv_sample + sex ~ age_grp,
+    nest_line = element_line(linetype = 1)
+  ) +
+  theme_bw() +
+  theme(legend.title = element_blank(), legend.position = "bottom",
+        axis.text.x = element_text(angle = 45, vjust = 1, hjust = 1, size = 7))+
+  labs(x="Fitted Centile", y="Empirical - Fitted Centile")
+ggsave("figs/supplement/cent_cdf_stratified_uncorrected.png", cent_boxplot_strat, dpi=600, height=7, width=9, bg = "white")
+
+cent_boxplot_strat2 <- centile_df_plt %>%
+  filter(pheno %in% global_list) %>%
+  filter(model %in% c("full", "male_stratified", "female_stratified")) %>%
+  filter(total==TRUE) %>%
+  filter_sensitivity() %>%
+  ggplot(aes(x = factor(fitted), y = empirical - fitted, color = model)) +
+  geom_hline(yintercept = 0, color = "gray") +
+  geom_boxplot(outlier.size = 0.4) +
+  scale_color_manual(labels = c("full" = "Sex-Moderated", 
+                                "female_stratified" = "Sex-Stratified (Female Only)",
+                                "male_stratified" = "Sex-Stratified (Male Only)"),
+                        values = c("full" = "#2f944c",
+                                   "female_stratified" = "#c05f0d",
+                                   "male_stratified" = "#38688D")) +
+  scale_x_discrete(labels = function(x) paste0(x, "%")) +
+  ggh4x::facet_nested(
+    cv_sample + sex ~ age_grp,
+    nest_line = element_line(linetype = 1)
+  ) +
+  theme_bw() +
+  theme(legend.title = element_blank(), legend.position = "bottom",
+        axis.text.x = element_text(angle = 45, vjust = 1, hjust = 1, size = 7))+
+  labs(x="Fitted Centile", y="Empirical - Fitted Centile")
+ggsave("figs/supplement/cent_cdf_stratified_tbv.png", cent_boxplot_strat2, dpi=600, height=7, width=9, bg = "white")
+
 ```

@@ -167,10 +167,12 @@ for (s in fitted) {
     theme_linedraw() +
     theme(
       strip.background = element_blank(),
-      strip.text.x = element_blank()
+      strip.text.x = element_blank(),
+      legend.position = "none"
     )
+    
   ggsave(paste0(save_path, "/centile_plots/", filename, "_", s, "_comp.png"), fan,
-         width = 6, height = 4, dpi = 300, bg = "white")
+         width = 6, height = 3.5, dpi = 600, bg = "white")
 }
 
 if (length(failed) > 0) {
