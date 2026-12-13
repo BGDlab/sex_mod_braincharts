@@ -91,13 +91,17 @@ cn_df_list <- c()
 for (pheno in pheno_list) {
   f_list <- Sys.glob(paste0(csv_path, "/cent_csvs/", pheno, "_CN_", dx_val, "_cent.csv"))
   f_list <- filter_mode_paths(f_list)
-  if (length(f_list) != 2) {
-    warning(paste("2 files not found for pheno:", pheno))
+  if (length(f_list) == 0) {
+    warning(paste("no control files found for pheno:", pheno, "- skipping"))
     next
-  } else {
-    pheno_df <-  rbindlist(lapply(f_list, fread_filt, "std_score|centile"), fill=TRUE)
   }
-  
+  #each control is scored only by its own split's test model, so if a pheno's test model converged in
+  #just one split, keep that split's controls (and test against cases scored by the same model)
+  if (length(f_list) != 2) {
+    warning(paste(length(f_list), "control file(s) found for pheno:", pheno))
+  }
+  pheno_df <-  rbindlist(lapply(f_list, fread_filt, "std_score|centile"), fill=TRUE)
+
   cn_df_list <- c(cn_df_list, list(pheno_df))
 }
 print(length(cn_df_list))
@@ -212,7 +216,13 @@ for (df in list(cn_df, pt_df)){
     mutate(pct_change = (n_change / n_total) * 100,
            pct_pheno_change = (n_pheno_change_total/(n_total*length(pheno_list)))*100)
   
-  sum_df_grp <- full_join(sum_df_grp, denom_grp, by = c("dx_recode", "sex")) %>%
+  #denominator per pheno & model: subjects with a score for that pheno (e.g. only one split's controls
+  #when a pheno's test model converged in one split), not every subject in df
+  denom_pheno <- cent_csv %>%
+    distinct(INDEX.ID, dx_recode, pheno, model, sex) %>%
+    count(dx_recode, pheno, model, sex, name = "n_total")
+
+  sum_df_grp <- left_join(sum_df_grp, denom_pheno, by = c("dx_recode", "pheno", "model", "sex")) %>%
     mutate(pct = (n / n_total) * 100,
            dx = dx_grp)
   
