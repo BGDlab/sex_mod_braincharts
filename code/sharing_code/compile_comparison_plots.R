@@ -53,12 +53,36 @@ plt_df <- z_df %>%
   pivot_longer(c(z_max, z_mean), names_to = "stat", values_to = "diff") %>%
   mutate(stat = recode(stat, z_max = "max_z", z_mean = "mean_z"))
 
-plt <- ggplot(plt_df) +
-  geom_histogram(aes(x = diff, fill = pheno_cat), position = "identity", alpha = .5) +
-  facet_grid(total ~ stat) +
-  scale_x_log10() +
-  labs(x = "|difference| (log scale)") +
-  theme_bw()
+#exact zeros (cleaned model reproduces the original's scores) & NAs can't go on a log axis - count them separately
+z_sum <- plt_df %>%
+  group_by(total, stat) %>%
+  summarise(n = n(),
+            n_na = sum(is.na(diff)),
+            n_zero = sum(diff == 0, na.rm = TRUE),
+            max_diff = if (all(is.na(diff))) NA_real_ else max(diff, na.rm = TRUE),
+            .groups = "drop")
+print(as.data.frame(z_sum))
+if (any(z_sum$n_na > 0)) {
+  print(z_df %>% filter(is.na(z_max) | is.na(z_mean)) %>% select(phenotype, split, total))
+  warning("NA z-score differences for the models printed above")
+}
+
+pos_df <- plt_df %>% filter(!is.na(diff) & diff > 0)
+caption <- paste0("Not shown: ", sum(z_sum$n_zero), " exact zeros, ", sum(z_sum$n_na), " NA (of ", sum(z_sum$n), ")")
+if (nrow(pos_df) > 0) {
+  plt <- ggplot(pos_df) +
+    geom_histogram(aes(x = diff, fill = pheno_cat), position = "identity", alpha = .5, bins = 30) +
+    facet_grid(total ~ stat) +
+    scale_x_log10() +
+    labs(x = "|difference| (log scale)", caption = caption) +
+    theme_bw()
+} else {
+  #nothing to bin: every difference is 0 (or NA)
+  plt <- ggplot() +
+    annotate("text", x = 0, y = 0, size = 5,
+             label = paste0("No nonzero z-score differences between original and cleaned models\n", caption)) +
+    theme_void()
+}
 
 #gather already-saved centile fan pngs
 centfan_files <- sort(list.files(fig_path, pattern = "_centfan\\.png$", full.names = TRUE))
