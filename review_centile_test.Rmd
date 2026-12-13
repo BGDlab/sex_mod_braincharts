@@ -103,7 +103,8 @@ cent_test.df_full <- bind_rows(output_fread, .id="file") %>%
     pheno == "CBV" ~ "Cerebellum",
     TRUE ~ label
   )) %>%
-  group_by(model, total) %>% #apply FDR correction within each model/total
+  #apply FDR correction within each model/total, separately for the main, QC-weighted & ages 2+ analyses
+  group_by(model, total, weighted, age2plus) %>%
   mutate(
     dx_p.val_fdr = p.adjust(
       p_value,
@@ -718,7 +719,8 @@ ext_cent_fish_df <- rbindlist(ext_cent_fish, idcol = "file") %>%
          total = stringr::str_extract(file, "(?<=total)(TRUE|FALSE)"),
          weighted  = stringr::str_detect(file, "weight"),
          age2plus = stringr::str_detect(file, "age2plus")) %>%
-  group_by(total, model) %>%
+  #FDR within each model/total (high & low extremes pooled), separately for main, QC-weighted & ages 2+
+  group_by(total, model, weighted, age2plus) %>%
   mutate(
     p_fdr = p.adjust(
       fisher_p,
