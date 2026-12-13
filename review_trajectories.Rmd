@@ -91,6 +91,14 @@ saveRDS(sexdiffs_tbv_all, "./data/all_traj.rds")
 }
 ```
 
+derivatives in the sexdiffs csvs are per log10 age unit; convert to per day of raw age (chain rule, using deriv_age
+from the same adjacent rows) so max-change milestones reflect absolute change on a linear age scale.
+Done after the cache so all_traj.rds keeps the csv values and this is never applied twice.
+```{r}
+sexdiffs_tbv_all <- sexdiffs_tbv_all %>%
+  mutate(across(starts_with("deriv_") & !deriv_age, ~ .x * deriv_age))
+```
+
 write out separate dfs
 ```{r}
 sexdiffs_tbv <- sexdiffs_tbv_all %>%

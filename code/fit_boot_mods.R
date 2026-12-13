@@ -111,6 +111,8 @@ coef_df <- rbindlist(lapply(model$parameters, function(p) {
 result_df <- process_sex_diffs(sim_data_list = sim_df_uniform, model = model, df = df, age_var = age_var,
                                age_range = range(df_full[[age_var]])) %>%
   mutate(boot_id = boot_id)
+#derivatives per day of raw age, to match review_trajectories.Rmd's test-model curves
+if (age_var == "logAge_days") result_df <- deriv_log_to_linear(result_df)
 
 #SAVE - info last so its presence marks a finished job
 print(paste("saving to", prefix))

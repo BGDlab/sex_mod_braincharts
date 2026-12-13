@@ -57,6 +57,18 @@ sim_band <- function(curves) {
 }
 
 #Functions for the points of interest on sex-difference trajectories 
+#deriv_log_to_linear
+#process_sex_diffs() takes derivatives w.r.t. log10 age (get_deriv(x, logAge_days)) when fit on log age. This rescales
+#every deriv_ column to change per day of raw age by the chain rule, dx/dage = dx/dlogAge * dlogAge/dage, so peak
+#change milestones reflect the largest absolute change on a linear age scale. dlogAge/dage comes from the same pair of
+#adjacent rows as each derivative, so the product is exactly diff(x)/diff(age_days).
+#  df: ONE curve (one pheno x split [x boot]) in the row order the derivatives were taken in (ascending age)
+deriv_log_to_linear <- function(df, log_age = "logAge_days") {
+  l <- df[[log_age]]
+  dlog_dage <- c(NA, diff(l) / diff(10^l))
+  df %>% mutate(across(starts_with("deriv_"), ~ .x * dlog_dage))
+}
+
 #requires dplyr, tidyr, gcplyr
 
 #traj_points
