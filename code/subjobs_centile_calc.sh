@@ -5,8 +5,11 @@
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=1
 #SBATCH --mem-per-cpu=15G
-#SBATCH --output=/mnt/isilon/bgdlab_processing/Margaret/sex_mod_revision/code/jobfiles/cv_test/R-%A_%a.out
-#SBATCH --error=/mnt/isilon/bgdlab_processing/Margaret/sex_mod_revision/code/jobfiles/cv_test/R-%A_%a.err
+#SBATCH --output=/mnt/isilon/bgdlab_processing/Margaret/sex_mod_pvc/code/jobfiles/cv_test/R-%A_%a.out
+#SBATCH --error=/mnt/isilon/bgdlab_processing/Margaret/sex_mod_pvc/code/jobfiles/cv_test/R-%A_%a.err
+
+#make outputs group-writable so collaborators submitting jobs can overwrite each other's files
+umask 002
 
 CONFIGFN=$1
 #CONFIGFN=$(realpath $CONFIGFN)
@@ -37,8 +40,8 @@ echo "DX: $DX"
 
 #------------------
 
-BASE=/mnt/isilon/bgdlab_processing/Margaret/sex_mod_revision/
-SINGULARITY_IMAGE="/mnt/isilon/bgdlab_processing/Margaret/sex_mod_revision/containers/r_gamlss_0.2.11.sif"
+BASE=/mnt/isilon/bgdlab_processing/Margaret/sex_mod_pvc/
+SINGULARITY_IMAGE="/mnt/isilon/bgdlab_processing/Margaret/sex_mod_pvc/containers/r_gamlss_0.3.0.sif"
 
 singularity run --cleanenv \
     -B $BASE \

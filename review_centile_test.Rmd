@@ -9,34 +9,18 @@ knitr::opts_chunk$set(echo = TRUE)
 ```
 
 ```{r}
-setwd("/mnt/isilon/bgdlab_processing/Margaret/sex_mod_revision")
+setwd("/mnt/isilon/bgdlab_processing/Margaret/sex_mod_pvc")
+source("code/review_setup.R")
 ```
 
-```{r, warning=FALSE}}
-if(!require('pacman')) {
-  install.packages('pacman')
-}
-pacman::p_load(data.table, ggplot2, tidyverse, stats, skimr, rlang, ggrepel, gamlss, ggseg, ggsegExtra, RESI, paletteer, patchwork, plotly, pracma, gcplyr, legendry, gghighlight, forcats, ggpubr, cowplot, EnvStats, binom)
+```{r, warning=FALSE}
+#review_setup.R loads shared packages, pheno lists, vent_list, filter_sensitivity() & plot_cv_brain()
+#only load extras used in this notebook
+pacman::p_load(ggpubr, EnvStats, binom,ggridges)
 
-#devtools::install_github("BGDlab/gamlssTools", force=TRUE)
-library(gamlssTools)
-
-sa_list <- readRDS("./pheno_lists/cortical_surf.rds")
-ct_list <- readRDS("./pheno_lists/cortical_thickness.rds")
-vol_list <- readRDS("./pheno_lists/cortical_vols.rds")
-global_list <- readRDS("./pheno_lists/global_vols.rds")
-sub_list <- readRDS("./pheno_lists/subcortical_vols.rds")
-pheno_list <- c(global_list, vol_list, sa_list, ct_list, sub_list)
 #just looking at non-TBV-corrected results for now
-test_path <- "/mnt/isilon/bgdlab_processing/Margaret/sex_mod_revision/dx_tests"
-
+dx_test_path <- "/mnt/isilon/bgdlab_processing/Margaret/sex_mod_pvc/dx_tests"
 dx_levels <- c("SCZ", "ALZ", "ASD", "MDD", "GAD", "ADHD")
-
-# install.packages("remotes")
-remotes::install_github("BGDlab/ggsegTissue")
-library(ggsegTissue)
-#remotes::install_github("ggseg/ggsegExtra")
-source("code/plot_cv_brain.R")
 ```
 
 #Read & Prep CSVs
@@ -45,10 +29,10 @@ just visualize global centiles for now
 
 ```{r}
 #CASES
-paths <- Sys.glob(file.path(test_path, "*mean_scores.csv")) %>% unlist()
+paths <- Sys.glob(file.path(dx_test_path, "*mean_scores.csv")) %>% unlist()
 
 #CONTROLS
-glob_path <- "/mnt/isilon/bgdlab_processing/Margaret/sex_mod_revision/cv_sample_?_test/*global*totalFALSE*/"
+glob_path <- "/mnt/isilon/bgdlab_processing/Margaret/sex_mod_pvc/cv_sample_?_test/*global*totalFALSE*/"
 # Use Sys.glob to expand wildcard paths
 cn_paths <- Sys.glob(file.path(glob_path, "cent_csvs/*_*_*cent.csv")) %>%
   grep("CN", ., value = TRUE)
@@ -79,7 +63,7 @@ rm(cent_df_list)
 Case-Control results
 ```{r}
 # Use Sys.glob to expand wildcard paths
-paths <- Sys.glob(file.path(test_path, "*total*_casecontrol_test.csv"))
+paths <- Sys.glob(file.path(dx_test_path, "*total*_casecontrol_test.csv"))
 
 # Read all matching CSVs
 output_fread <- lapply(paths, fread)
@@ -131,7 +115,7 @@ cent_test.df_full <- bind_rows(output_fread, .id="file") %>%
     dx_sig_fdr = ifelse(dx_p.val_fdr <= 0.05, TRUE, FALSE),
     case.control_resi = d2S(d = d, pi = pi)
   ) %>%
-  #get back sign from d - pending approval from simon
+  #get back sign from d
   mutate(case.control_resi = ifelse(d < 0, -case.control_resi, case.control_resi)) %>%
   ungroup()
 ```
@@ -152,7 +136,8 @@ cent_test.df_uncor %>%
 #just focus on main analyses for now
   
 uncor_d_plt <- cent_test.df_uncor %>%
-  filter(dx_sig_fdr == TRUE & weighted == FALSE & age2plus==FALSE) %>%
+  filter_sensitivity() %>%
+  filter(dx_sig_fdr == TRUE) %>%
   ggplot() +
   geom_col(aes(x=pheno, y= d, fill=model), position="dodge") +
   theme(axis.text.x = element_blank()) +
@@ -160,19 +145,13 @@ uncor_d_plt <- cent_test.df_uncor %>%
 #ggplotly(uncor_d_plt)
 
 cent_test.df_uncor %>%
-  filter(dx_sig_fdr == TRUE & pheno %in% global_list & weighted == FALSE & age2plus==FALSE) %>%
+  filter_sensitivity() %>%
+  filter(dx_sig_fdr == TRUE & pheno %in% global_list) %>%
   ggplot() +
   geom_col(aes(x=dx_tested, y= case.control_resi), position="dodge") +
   theme_bw() +
   theme(axis.text.x = element_text(angle = 90, vjust = 0.5, hjust = 1)) +
   facet_grid(model~pheno)
-
-cent_test.df_uncor %>% 
-  filter(weighted == FALSE & age2plus==FALSE) %>%
-  mutate(effect_dir = sign(d)) %>%
-  filter(dx_sig_fdr==TRUE & model == "full") %>%
-  group_by(dx_tested, pheno_cat, effect_dir) %>%
-  summarise(n=n())
 ```
 
 
@@ -181,7 +160,8 @@ for (dx_name in dx_levels) {
 
   # Filter and rename
   dx.df_uncor <- cent_test.df_uncor %>%
-    dplyr::filter(dx_tested == dx_name & model !="diff" & weighted == FALSE & age2plus==FALSE) %>%
+    filter_sensitivity() %>%
+    dplyr::filter(dx_tested == dx_name & model !="diff") %>%
     dplyr::rename(sig_fdr = dx_sig_fdr) %>%
     mutate(model = case_when(
       model == "full" ~ "Sex-Moderated Model",
@@ -189,8 +169,8 @@ for (dx_name in dx_levels) {
     ))
 
   # Compute symmetric range for color scale
-  d_range <- range(dx.df_uncor$d, na.rm = TRUE)
-  sym_range <- c(-max(abs(d_range)), max(abs(d_range)))
+  s_range <- range(dx.df_uncor$case.control_resi, na.rm = TRUE)
+  sym_range <- c(-max(abs(s_range)), max(abs(s_range)))
 
   # Build plot
   dx_plt <- plot_cv_brain(df = dx.df_uncor,
@@ -238,11 +218,10 @@ dx_plt <- plot_grid(
 brain plots across dx for just full model
 
 ```{r}
-#visualizing ventricles separately
-vent_list <- c("CSF", "SUBC.Left.Lateral.Ventricle", "SUBC.Right.Lateral.Ventricle", "SUBC.3rd.Ventricle", "SUBC.4th.Ventricle")
-
+#visualizing ventricles separately (vent_list from review_setup.R)
 dx_all <- cent_test.df_uncor %>%
-  dplyr::filter(model == "full" & weighted == FALSE & age2plus==FALSE) %>%
+  filter_sensitivity() %>%
+  dplyr::filter(model == "full") %>%
   filter(!(pheno %in% vent_list)) %>%
   dplyr::rename(sig_fdr = dx_sig_fdr)
 
@@ -271,7 +250,7 @@ boxplot
 ```{r}
 #just main analyses
 cent_df_main <- cent_df %>% 
-  filter(weighted==FALSE & age2plus==FALSE)
+  filter_sensitivity()
 
 ####get sig plots
 y_pos <- cent_df_main %>%
@@ -317,7 +296,6 @@ dx_bxplt <- ggplot(cent_df_main, aes(x=pheno, y=std_score_full, color=control)) 
 saveRDS(dx_bxplt, "figs/ggobjs/dx_totalFALSE_bxplt.rds")
 ```
 
-
 also get weighted analyses
 
 ```{r}
@@ -325,7 +303,8 @@ for (dx_name in dx_levels) {
 
   # Filter and rename
   dx.df_uncor <- cent_test.df_uncor %>%
-    dplyr::filter(dx_tested == dx_name & model !="diff" & weighted == TRUE & age2plus==FALSE) %>%
+    filter_sensitivity(keep="weighted") %>%
+    dplyr::filter(dx_tested == dx_name & model !="diff") %>%
     dplyr::rename(sig_fdr = dx_sig_fdr) %>%
     mutate(model = case_when(
       model == "full" ~ "Sex-Moderated Model",
@@ -333,8 +312,8 @@ for (dx_name in dx_levels) {
     ))
 
   # Compute symmetric range for color scale
-  d_range <- range(dx.df_uncor$d, na.rm = TRUE)
-  sym_range <- c(-max(abs(d_range)), max(abs(d_range)))
+  s_range <- range(dx.df_uncor$case.control_resi, na.rm = TRUE)
+  sym_range <- c(-max(abs(s_range)), max(abs(s_range)))
 
   # Build plot
   dx_plt <- plot_cv_brain(df = dx.df_uncor,
@@ -386,7 +365,8 @@ for (dx_name in dx_levels) {
 
   # Filter and rename
   dx.df_uncor <- cent_test.df_uncor %>%
-    dplyr::filter(dx_tested == dx_name & model != "diff" & pheno %in% ct_list & age2plus == TRUE) %>%
+    filter_sensitivity(keep="age2plus") %>%
+    dplyr::filter(dx_tested == dx_name & model != "diff" & pheno %in% ct_list) %>%
     dplyr::rename(sig_fdr = dx_sig_fdr) %>%
     mutate(model = case_when(
       model == "full" ~ "Sex-Moderated Model",
@@ -394,8 +374,8 @@ for (dx_name in dx_levels) {
     ))
 
   # Compute symmetric range for color scale
-  d_range <- range(dx.df_uncor$d, na.rm = TRUE)
-  sym_range <- c(-max(abs(d_range)), max(abs(d_range)))
+  s_range <- range(dx.df_uncor$case.control_resi, na.rm = TRUE)
+  sym_range <- c(-max(abs(s_range)), max(abs(s_range)))
 
   # Build plot (CT only — no global/subcort rows)
   dx_plt <- plot_cv_brain(df = dx.df_uncor,
@@ -436,6 +416,35 @@ for (dx_name in dx_levels) {
 }
 ```
 
+additional brain plt
+
+```{r}
+dx_all <- cent_test.df_full %>%
+  filter_sensitivity() %>% #main analysis models for all IDPs, incl. CT
+  dplyr::filter(model == "full" & total == FALSE) %>%
+  dplyr::rename(sig_fdr = dx_sig_fdr)
+
+table(dx_all$age2plus, dx_all$pheno_cat)
+
+# Compute symmetric range for color scale
+range(dx_all$case.control_resi, na.rm = TRUE)
+sym_range <- c(-.5, .5)
+
+dx_brain_plt_tmp <- plot_cv_brain(df = dx_all, 
+                          fill_var = case.control_resi, 
+                          fill_name = "S", 
+                          fill_color = "ggthemes::Gold-Purple Diverging", 
+                          fill_limits = sym_range,
+                          facet_var= "dx_tested",
+                          return_plt = TRUE, 
+                          include_global = TRUE,
+                          keep_levels = TRUE,
+                          direction = -1,
+                          rel_widths = c(6,.5))
+
+ggsave("figs/pres/dx_totalFALSE_brain_plt.png", dx_brain_plt_tmp, width=17, height=8, dpi=300, bg = "white")
+```
+
 ###Total-Size Corrected
 
 save csv with size corrected and uncorrected results
@@ -466,16 +475,15 @@ brain plots across dx for just full model
 
 ```{r}
 dx_all <- cent_test.df_full %>%
-  dplyr::filter(model == "full" & total == TRUE & weighted==FALSE) %>%
-  #for ct, use age2plus model
-  filter((age2plus==TRUE & pheno %in% ct_list) | (age2plus==FALSE & !(pheno %in% ct_list))) %>%
+  filter_sensitivity() %>% #main analysis models for all IDPs, incl. CT
+  dplyr::filter(model == "full" & total == TRUE) %>%
   dplyr::rename(sig_fdr = dx_sig_fdr)
 
 table(dx_all$age2plus, dx_all$pheno_cat)
 
 # Compute symmetric range for color scale
 range(dx_all$case.control_resi, na.rm = TRUE)
-sym_range <- c(-.45, .45)
+sym_range <- c(-.5, .5)
 
 dx_brain_plt_total <- plot_cv_brain(df = dx_all, 
                           fill_var = case.control_resi, 
@@ -497,14 +505,13 @@ weighted models
 
 ```{r}
 dx_all_weighted <- cent_test.df_full %>%
-  dplyr::filter(model == "full" & total == TRUE & weighted==TRUE) %>%
-  #for ct, use age2plus model
-  #filter((age2plus==TRUE & pheno %in% ct_list) | (age2plus==FALSE & !(pheno %in% ct_list))) %>%
+  filter_sensitivity(keep = "weighted") %>%
+  dplyr::filter(model == "full" & total == TRUE) %>%
   dplyr::rename(sig_fdr = dx_sig_fdr)
 
 # Compute symmetric range for color scale
 range(dx_all_weighted$case.control_resi, na.rm = TRUE)
-sym_range <- c(-.45, .45) #keep consistent with original phot
+sym_range <- c(-.5, .5) #keep consistent with original phot
 
 dx_brain_plt_weighted_total <- plot_cv_brain(df = dx_all_weighted, 
                           fill_var = case.control_resi, 
@@ -546,7 +553,7 @@ cent_test_change <- cent_test.df_uncor %>%
 table(cent_test_change$sig_mod)
 
 cent_disagree_plt <- cent_test_change %>%
-  filter(sig_mod != "both" & weighted==FALSE) %>%
+  filter(sig_mod != "both" & weighted == FALSE) %>%
   ggplot() +
     geom_bar(aes(x=pheno_cat, fill=sig_mod)) +
     scale_fill_manual(labels = c("full" = "Sex-Moderated", "null" = "Sex-Intercept Only"),
@@ -560,6 +567,7 @@ saveRDS(cent_disagree_plt, "figs/ggobjs/cent_disagree_bar_plt.rds")
 
 #compare with weighted
 cent_disagree_plt_supp <- cent_test_change %>%
+  filter_sensitivity() %>%
   filter(sig_mod != "both") %>%
   ggplot() +
     geom_bar(aes(x=pheno_cat, fill=sig_mod)) +
@@ -604,7 +612,7 @@ Male-biased disorders -> false positives, female-biased disorders -> false negat
 plot on brains
 
 ```{r}
-cent_test_change_unweighted <- cent_test_change %>% filter(weighted==FALSE)
+cent_test_change_unweighted <- cent_test_change %>% filter_sensitivity()
 
 cent_test_change_unweighted$sig_fdr <- TRUE #all sig by definition
 
@@ -624,13 +632,82 @@ dx_brain_change_plt <- plot_cv_brain(df = cent_test_change_unweighted,
 ggsave("figs/supplement/dx_brain_change_plt.png", dx_brain_change_plt, width=17, height=8, dpi=300, bg = "white")
 ```
 
+do effect sizes change?
+
+```{r}
+resi_diff_df <- cent_test.df_uncor %>%
+  filter_sensitivity() %>%
+  filter(total==FALSE) %>%
+  select(pheno, model, dx_tested, pheno_cat, dx_sig_fdr, case.control_resi) %>%
+  pivot_wider(id_cols = c(pheno, dx_tested, pheno_cat), names_from = model, values_from = c(dx_sig_fdr, case.control_resi)) %>%
+  #filter(dx_sig_fdr_full==TRUE & dx_sig_fdr_null==TRUE) %>%
+  mutate(resi_diff = case.control_resi_full - case.control_resi_null)
+
+ggplot(resi_diff_df) +
+  geom_density_ridges(aes(x=resi_diff, y=dx_tested), alpha=.5)
+
+resi_diff_df %>%
+  filter(dx_sig_fdr_full == FALSE & dx_sig_fdr_null==TRUE) %>%
+  arrange(desc(abs(resi_diff)))
+
+ridge_df <- cent_test.df_uncor %>%
+  filter_sensitivity() %>%
+  filter(total == FALSE, model %in% c("full", "null")) %>%
+  mutate(abs_resi = abs(case.control_resi))
+
+# paired Wilcoxon signed-rank per dx: full vs null, paired on pheno
+wilcox_df <- ridge_df %>%
+  select(dx_tested, pheno, pheno_cat, model, abs_resi) %>%
+  tidyr::pivot_wider(names_from = model, values_from = abs_resi) %>%
+  filter(!is.na(full), !is.na(null)) %>%            # keep phenos that converged in both
+  group_by(dx_tested, pheno_cat) %>%
+  summarise(
+    n_pairs = n(),
+    V       = unname(wilcox.test(full, null, paired = TRUE, exact = FALSE)$statistic),
+    p       = wilcox.test(full, null, paired = TRUE, exact = FALSE)$p.value,
+    med_diff = median(full - null),
+    .groups = "drop"
+  ) %>%
+  mutate(
+    p_adj = p.adjust(p, method = "bonferroni"),   # across all dx × pheno_cat tests
+    stars = cut(p_adj, c(-Inf, .001, .01, .05, Inf), labels = c("***", "**", "*", "")),
+    label = sprintf("%s Δ=%.3f", as.character(stars), med_diff)
+  )
+
+label_pos <- ridge_df %>%
+  group_by(dx_tested, pheno_cat) %>%
+  summarise(x_end = max(abs_resi, na.rm = TRUE), .groups = "drop")
+
+wilcox_df <- wilcox_df %>% left_join(label_pos, by = c("dx_tested", "pheno_cat"))
+
+
+effect_size_ridge_plt <- ridge_df %>%
+  ggplot() +
+  geom_density_ridges(aes(x = abs_resi, y = pheno_cat, fill = model),
+                      alpha = .5, rel_min_height = 0.005, from = 0) +
+   scale_fill_manual(labels = c("full" = "Sex-Moderated", "null" = "Sex-Intercept Only"),
+                        values = c("full" = "#216936FF",
+                                   "null" = "purple")) +
+  geom_text(data = wilcox_df,
+            aes(x = x_end * 1.2, y = pheno_cat, label = label),
+            hjust = 0, vjust = -1, size = 2.5, inherit.aes = FALSE) +
+  facet_wrap(~dx_tested, scales="free_x") +
+  scale_x_continuous(expand = expansion(mult = c(0, .4))) +
+  theme_linedraw() +
+  theme(axis.text.x = element_text(angle = 45, vjust = 1, hjust=1)) +
+  labs(y=element_blank(), fill="Brain Chart \nModel", x="Effect Size Magnitude (|S|)")
+ggsave("figs/supplement/dx_test_change_S.png",
+    effect_size_ridge_plt, dpi = 600, height = 6, width = 10, bg = "white"
+  )
+```
+
 
 ##Exteremeness
 Are patients more or less likely to have extreme centiles?
 
 ```{r}
 # Use Sys.glob to expand wildcard paths
-paths <- Sys.glob(file.path(test_path, "*total*_extcent_fisher.csv"))
+paths <- Sys.glob(file.path(dx_test_path, "*total*_extcent_fisher.csv"))
 
 # Read all matching CSVs
 ext_cent_fish <- lapply(paths, fread)
@@ -698,7 +775,8 @@ for (dx_name in dx_levels) {
 
   # Filter and rename
   dx.df_uncor <- ext_cent_fish_df %>%
-    dplyr::filter(dx_tested == dx_name & total == FALSE & age2plus==FALSE & weighted==FALSE)
+    filter_sensitivity() %>%
+    dplyr::filter(dx_tested == dx_name & total == FALSE)
 
   # Compute symmetric range for color scale
   d_range <- range(dx.df_uncor$pct_diff, na.rm = TRUE)
@@ -794,7 +872,8 @@ for (dx_name in dx_levels) {
 
   # Filter and rename
   dx.df_uncor <- ext_cent_fish_df %>%
-    dplyr::filter(dx_tested == dx_name & total == FALSE & age2plus==FALSE & weighted==TRUE)
+    filter_sensitivity(keep="weighted") %>%
+    dplyr::filter(dx_tested == dx_name & total == FALSE)
 
   # Compute symmetric range for color scale
   d_range <- range(dx.df_uncor$pct_diff, na.rm = TRUE)
@@ -851,12 +930,12 @@ for (dx_name in dx_levels) {
 
   plt_full_titled <- assemble_panel(
     full_parts,
-    paste(dx_name, "effects from QC-weighted sex-moderated model")
+    paste(dx_name, "effects from QC-weighted\nsex-moderated model")
   )
 
   plt_null_titled <- assemble_panel(
     null_parts,
-    paste(dx_name, "effects from QC-weighted sex-intercept model")
+    paste(dx_name, "effects from QC-weighted\nsex-intercept model")
   )
 
   # Use one shared legend (same scale, so either legend works)
@@ -960,12 +1039,13 @@ brainplots across dx
 
 ```{r}
 dx_all <- ext_cent_fish_df %>%
-  dplyr::filter(model == "full" & total == FALSE & weighted==FALSE & age2plus==FALSE) %>%
+  filter_sensitivity() %>%
+  dplyr::filter(model == "full" & total == FALSE) %>%
   mutate(dx_ext = paste(dx_tested, ext, sep="_"))
 
 # Compute symmetric range for color scale
 range(dx_all$pct_diff, na.rm = TRUE)
-sym_range <- c(-32.1, 32.1)
+sym_range <- c(-32, 32)
 
 dx_high <- dx_all %>% filter(ext=="high")
 dx_low <- dx_all %>% filter(ext=="low")
@@ -1066,14 +1146,13 @@ plot
 
 ```{r}
 dx_all <- ext_cent_fish_df %>%
-  dplyr::filter(model == "full" & total == TRUE & weighted==FALSE) %>%
-  #for ct, use age2plus model
-  filter((age2plus==TRUE & pheno %in% ct_list) | (age2plus==FALSE & !(pheno %in% ct_list))) %>%
+  filter_sensitivity() %>% #main analysis models for all IDPs, incl. CT
+  dplyr::filter(model == "full" & total == TRUE) %>%
   mutate(dx_ext = paste(dx_tested, ext, sep="_"))
 
 # Compute symmetric range for color scale
 range(dx_all$pct_diff, na.rm = TRUE)
-sym_range <- c(-32.1, 32.1)
+sym_range <- c(-32, 32)
 
 dx_high <- dx_all %>% filter(ext=="high")
 dx_low <- dx_all %>% filter(ext=="low")
@@ -1149,12 +1228,13 @@ plot from weighted models
 
 ```{r}
 dx_all_weighted <- ext_cent_fish_df %>%
-  dplyr::filter(model == "full" & total == TRUE & weighted==TRUE) %>%
+  filter_sensitivity(keep="weighted") %>%
+  dplyr::filter(model == "full" & total == TRUE) %>%
   mutate(dx_ext = paste(dx_tested, ext, sep="_"))
 
 # Compute symmetric range for color scale
 range(dx_all_weighted$pct_diff, na.rm = TRUE)
-sym_range <- c(-30, 30)
+sym_range <- c(-32, 32)
 
 dx_high <- dx_all_weighted %>% filter(ext=="high")
 dx_low <- dx_all_weighted %>% filter(ext=="low")

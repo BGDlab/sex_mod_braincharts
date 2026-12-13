@@ -1,0 +1,545 @@
+
+```{r}
+setwd("/mnt/isilon/bgdlab_processing/Margaret/sex_mod_braincharts")
+```
+
+```{r, warning=FALSE}}
+set.seed(5678)
+if(!require('pacman')) {
+  install.packages('pacman')
+}
+pacman::p_load(data.table, ggplot2, tidyverse, stats, skimr, naniar, rlang, parallel, ggrepel, ggpubr, stringr, pwr, gt, ggthemes, cowplot)
+#devtools::install_github("BGDlab/gamlssTools", force = TRUE) 
+library(gamlssTools)
+#remotes::install_github('njudd/ggrain')
+library(ggrain)
+
+base_path<- "/mnt/isilon/bgdlab_processing/Margaret/sex_mod_pvc/"
+```
+
+```{r}
+#reformat x to keep birth label
+reformat_x <- function(x_values, simplified=FALSE){
+  tickLabels <- c()
+  tickMarks <- c()
+  if(simplified==TRUE){
+    for (year in c(0, 25, 50, 75, 100)) {
+     tickMarks <- append(tickMarks, year * 365.25 + 280)
+    }
+    tickLabels <- c("Birth", "25", "50", "75", "100")
+  } else {
+    for (year in seq(0, 100, by = 10)) {
+      tickMarks <- append(tickMarks, year * 365.25 + 280)
+    }
+    tickLabels <- c("Birth", "10", "20", "30", "40", "50", "60", "70", "80", "90", "100")
+  }
+  
+  unit_lab <- "(years)"
+  list(scale_x_continuous(breaks = tickMarks, labels = tickLabels), labs(x = paste("Age at Scan", unit_lab)))
+}
+
+```
+
+#Sex-Intercept Only Model
+
+```{r}
+df <- fread(paste0(base_path, "data/cv_sample_B_dfs/sGMV_totalFALSE_logAgeTRUE.csv"), stringsAsFactors = TRUE, na.strings = "")
+
+test_mod <- readRDS(Sys.glob(paste0(base_path, "cv_sample_B_test/global_vols_totalFALSE_logAgeTRUE_pbmods/model_objs/sGMV_*_test_null_mod.rds")))
+test_mod$call$data <- "df"
+test_mod$call$family <- test_mod$family[[1]]
+
+sim_df <- sim_data(df, "logAge_days", factor_var="sexEffect")
+vars_of_interest <- c("sexMale_x_logAge", "logAge_days", "sexMale")
+resid_terms <- setdiff(list_predictors(test_mod), vars_of_interest)
+
+sGMV_fan <- make_centile_fan(gamlssModel=test_mod,
+                 df=df,
+                 x_var="logAge_days",
+                 color_var="sexEffect",
+                 get_peaks=TRUE,
+                 desiredCentiles=c(0.05, 0.25, 0.5, 0.75, 0.95),
+                 sim_data_list = sim_df,
+                 #remove_point_effect = resid_terms,
+                 show_points = FALSE,
+                 label_centiles = "legend",
+                 x_axis="log_lifespan_fetal",
+                 point_color_manual = c('-1' = "#F4A15BFF", '1' = "#8CB3D1FF"),
+                 color_manual = c('-1' = "#c05f0d", '1' = "#38688D"),
+                 color_name = "Sex",
+                 color_labels = c("Female", "Male"))  +
+    theme_linedraw(base_size = 20) +
+  theme(legend.position = "bottom", plot.title = element_blank(), axis.text.y = element_blank()) +
+    labs(x ="Age (years)",
+         y = "Brain Feature") +
+    guides(fill=FALSE) +
+    geom_vline(xintercept=log(280, base=10))
+
+ggsave("./figs/pres/sex_int_fan.png", sGMV_fan, dpi=600, bg = "white", width=11, height=7)
+```
+
+#LBCC sample
+
+##Globe
+
+plot QC'd sample on world map by study count
+
+read in data
+
+```{r}
+samp_A <- fread("./data/cv_sample_A.csv")
+samp_B <- fread("./data/cv_sample_B.csv")
+
+samp_A$sample <- "A"
+samp_B$sample <- "B"
+full_df <- rbind(samp_A, samp_B)
+
+#missing countries?
+full_df %>%
+  filter(country =="") %>%
+  pull(study) %>%
+  unique()
+
+country_df <- full_df %>%
+  #fix blanks
+  mutate(country = case_when(
+    study == "HBCD" ~ "USA",
+    study == "SYS-Adults" ~ "Canada",
+    study == "TOPSY" ~ "Canada",
+    study == "dHCP-fetal" ~ "USA",
+    country == "Finnland" ~ "Finland",
+    country == "French" ~ "France",
+    TRUE ~ country
+  )) %>%
+  group_by(country) %>%
+  summarise(n_studies = length(unique(study)))
+```
+
+code from https://www.riinu.me/2022/02/world-map-ggplot2/
+
+```{r}
+world_map = map_data("world") %>% 
+  filter(! long > 180)
+
+countries = world_map %>% 
+  distinct(region) %>% 
+  rowid_to_column()
+
+plt_df <- full_join(countries, country_df, by=c("region" = "country"))
+
+lbcc_map <- plt_df %>% 
+  ggplot(aes(fill = n_studies, map_id = region)) +
+  geom_map(map = world_map) +
+  expand_limits(x = world_map$long, y = world_map$lat) +
+  coord_map("moll") +
+  theme_map() +
+  paletteer::scale_fill_paletteer_c(
+    "grDevices::Viridis",
+    trans  = "log",
+    breaks = c(1, 10, 50),   # raw-value ticks you want shown
+    labels = c(1, 10, 50)    # optional: explicit labels
+  ) + 
+  labs(fill = "N Studies")
+
+ggsave("./figs/pres/lbcc_map.png",lbcc_map, dpi=600, bg = "white")
+```
+
+##Split-Halves
+
+```{r}
+samples_alt_plt <- full_df %>%
+   mutate(Sex = ifelse(sexMale==0, "Male", "Female"),
+         age_yrs = (age_days-280)/365.25) %>%
+  ggplot() +
+  geom_boxplot(aes(x=reorder(study, age_yrs, FUN = mean), y=age_yrs, color=Sex, fill=Sex), outlier.size = 1, linewidth = 0.3) +
+  facet_wrap(~sample) +
+  scale_color_manual(values=c('Female' = "#c05f0d", 'Male' = "#38688D")) +
+  scale_fill_manual(values=c('Female' = "#F4A15BFF", 'Male' = "#8CB3D1FF")) +
+  theme_linedraw(base_size=30) +
+  theme(axis.text.x= element_blank(), axis.ticks.x=element_blank(), legend.position = "bottom",
+        strip.text = element_text(size = 20, face = "bold"),
+        panel.grid = element_blank()) +
+  labs(color = "Sex", y="Age (years)", x="Study")
+ggsave(
+  "figs/pres/cv_samples_alt.png",
+  plot   = samples_alt_plt,
+  width  = 24,
+  height = 14,
+  dpi = 600
+)
+```
+
+##Patients
+
+```{r}
+#read in patient data and match to sites from controls
+pt_df <- fread("./data/v3_pts_cleaned.csv") %>%
+  filter(study_site %in% unique(full_df$study_site))
+dx_list <- unique(pt_df$dx_recode)
+
+case_control_demo_df <- purrr::map_dfr(dx_list, function(dx_val) {
+  pts <- pt_df %>%
+    filter(dx_recode == dx_val)
+  
+  sites <- unique(pts$study_site)
+
+  cn_df <- full_df %>%
+    filter(study_site %in% sites) %>%
+    mutate(dx_recode = paste(dx, dx_val, sep="_"))
+  
+  bind_rows(cn_df, pts)
+}) %>%
+  mutate(dx_tested = sub("CN_", "", dx_recode)) %>%
+  mutate(dx = ifelse(str_detect(dx_recode, "CN"), "Control", "Case"))
+
+#plot
+pt_samp_plt <- case_control_demo_df %>%
+  mutate(Sex = ifelse(sexMale==0, "Male", "Female"),
+         age_yrs = (age_days-280)/365.25) %>%
+  ggplot(aes(x=dx_tested, y=age_yrs, fill=dx))+
+  geom_boxplot() +
+  scale_fill_manual(values=c('Case' = "#D9B523FF", 'Control' = "#6C568CFF"))+
+  theme_linedraw(base_size=15) +
+  labs(y="Age (years)", x="Diagnosis", fill="")
+ggsave("figs/pres/cv_samples_pts_simple.png", pt_samp_plt, width=8, height=5)
+```
+
+#Train & Test Model
+
+## Uncorrected
+Training model
+
+```{r}
+assignInNamespace(".rebuild_tol", 1e-8, "gamlssTools")
+df <- fread(paste0(base_path, "data/cv_sample_A_dfs/sGMV_totalFALSE_logAgeTRUE.csv"), stringsAsFactors = TRUE, na.strings = "")
+
+train_mod <- readRDS(Sys.glob(paste0(base_path, "cv_sample_A_train/global_vols_totalFALSE_logAgeTRUE_pbmods/model_objs/sGMV_*_BestMod.rds")))
+
+train_mod$call$data <- "df"
+train_mod$call$family <- train_mod$family[[1]]
+list_predictors(train_mod)
+
+sim_df1 <- sim_data(df, "logAge_days", factor_var="sexEffect")
+vars_of_interest <- c("logAge_days", "sexEffect")
+resid_terms <- setdiff(list_predictors(train_mod), vars_of_interest)
+
+sGMV_fan_train <- make_centile_fan(gamlssModel=train_mod,
+                 df=df,
+                 x_var="logAge_days",
+                 color_var="sexEffect",
+                 get_peaks=TRUE,
+                 desiredCentiles=c(0.25, 0.5, 0.75),
+                 sim_data_list = sim_df1,
+                 label_centiles = "legend",
+                 show_points = FALSE,
+                 x_axis="log_lifespan_fetal",
+                 color_manual = c('-1' = "#c05f0d", '1' = "#38688D"),
+                 color_name = "Sex",
+                 color_labels = c("Female", "Male"))  +
+    theme_linedraw(base_size=15) +
+  theme(legend.position="none", 
+        plot.title = element_blank(), 
+        legend.title = element_blank(),
+        legend.box.spacing = unit(0, "pt")) +
+    labs(x ="Age (years)",
+         y="sGMV (mm3)") +
+    guides(fill=FALSE) +
+    geom_vline(xintercept=log(280, base=10))
+ggsave("./figs/pres/train_fan_uncor.png", sGMV_fan_train, dpi=600, bg = "white", width=8, height=8)
+```
+
+Test model
+```{r}
+df <- fread(paste0(base_path, "data/cv_sample_B_dfs/sGMV_totalFALSE_logAgeTRUE.csv"), stringsAsFactors = TRUE, na.strings = "")
+
+test_mod <- readRDS(Sys.glob(paste0(base_path, "cv_sample_B_test/global_vols_totalFALSE_logAgeTRUE_pbmods/model_objs/sGMV_*_test_full_mod.rds")))
+
+test_mod$call$data <- "df"
+test_mod$call$family <- test_mod$family[[1]]
+list_predictors(test_mod)
+
+sim_df1 <- sim_data(df, "logAge_days", factor_var="sexEffect")
+vars_of_interest <- c("logAge_days", "sexMale")
+resid_terms <- setdiff(list_predictors(test_mod), vars_of_interest)
+
+sGMV_fan_test <- make_centile_fan(gamlssModel=test_mod,
+                 df=df,
+                 x_var="logAge_days",
+                 color_var="sexEffect",
+                 get_peaks=TRUE,
+                 desiredCentiles=c(0.25, 0.5, 0.75),
+                 sim_data_list = sim_df1,
+                 label_centiles = "legend",
+                 show_points = FALSE,
+                 x_axis="log_lifespan_fetal",
+                 color_manual = c('-1' = "#c05f0d", '1' = "#38688D"),
+                 color_name = "Sex",
+                 color_labels = c("Female", "Male"))  +
+    theme_linedraw(base_size=15) +
+  theme(legend.position= "none", 
+        plot.title = element_blank(), 
+        legend.title = element_blank(),
+        legend.box.spacing = unit(0, "pt")) +
+    labs(x ="Age (years)",
+         y="sGMV (mm3)") +
+    guides(fill=FALSE) +
+    geom_vline(xintercept=log(280, base=10))
+ggsave("./figs/pres/test_fan_uncor.png", sGMV_fan_test, dpi=600, bg = "white", width=8, height=8)
+```
+
+## TBV-Corrected
+
+Training model
+
+```{r}
+df <- fread(paste0(base_path, "data/cv_sample_A_dfs/sGMV_totalTRUE_logAgeTRUE.csv"), stringsAsFactors = TRUE, na.strings = "")
+
+train_mod <- readRDS(Sys.glob(paste0(base_path, "cv_sample_A_train/global_vols_totalTRUE_logAgeTRUE_pbmods/model_objs/sGMV_*_BestMod.rds")))
+
+train_mod$call$data <- "df"
+train_mod$call$family <- train_mod$family[[1]]
+list_predictors(train_mod)
+
+sim_df1 <- sim_data(df, "logAge_days", factor_var="sexEffect")
+vars_of_interest <- c("logAge_days", "sexEffect", "TBV")
+resid_terms <- setdiff(list_predictors(train_mod), vars_of_interest)
+
+
+sGMV_fan_train <- make_centile_fan(gamlssModel=train_mod,
+                 df=df,
+                 x_var="logAge_days",
+                 color_var="sexEffect",
+                 get_peaks=TRUE,
+                 desiredCentiles=c(0.25, 0.5, 0.75),
+                 sim_data_list = sim_df1,
+                 label_centiles = "legend",
+                 show_points = FALSE,
+                 x_axis="log_lifespan_fetal",
+                 color_manual = c('-1' = "#c05f0d", '1' = "#38688D"),
+                 color_name = "Sex",
+                 color_labels = c("Female", "Male"))  +
+    theme_linedraw(base_size=15) +
+  theme(legend.position= "bottom", 
+        plot.title = element_blank(), 
+        legend.title = element_blank(),
+        legend.box.spacing = unit(0, "pt")) +
+    labs(x ="Age (years)",
+         y="sGMV (mm3)") +
+    guides(fill=FALSE) +
+    geom_vline(xintercept=log(280, base=10))
+ggsave("./figs/pres/train_fan.png", sGMV_fan_train, dpi=600, bg = "white", width=8, height=8)
+```
+
+plot tbv
+
+```{r}
+sim_df_tbv <- sim_data(df, "TBV", factor_var="sexEffect")
+vars_of_interest <- c("logAge_days", "sexEffect", "TBV")
+resid_terms <- setdiff(list_predictors(train_mod), vars_of_interest)
+
+
+sGMV_fan_train_tbv <- make_centile_fan(gamlssModel=train_mod,
+                 df=df,
+                 x_var="TBV",
+                 color_var="sexEffect",
+                 get_peaks=FALSE,
+                 desiredCentiles=c(0.25, 0.5, 0.75),
+                 sim_data_list = sim_df_tbv,
+                 label_centiles = "legend",
+                 show_points = FALSE,
+                 color_manual = c('-1' = "#c05f0d", '1' = "#38688D"),
+                 color_name = "Sex",
+                 color_labels = c("Female", "Male"))  +
+    theme_linedraw(base_size=15) +
+  theme(legend.position= "bottom", 
+        plot.title = element_blank(), 
+        legend.title = element_blank(),
+        legend.box.spacing = unit(0, "pt")) +
+    labs(x ="TBV (mm3)",
+         y="sGMV (mm3)") +
+    guides(fill=FALSE)
+ggsave("./figs/pres/train_fan_tbv.png", sGMV_fan_train_tbv, dpi=600, bg = "white", width=8, height=8)
+```
+
+Test model
+```{r}
+df <- fread(paste0(base_path, "data/cv_sample_B_dfs/sGMV_totalTRUE_logAgeTRUE.csv"), stringsAsFactors = TRUE, na.strings = "")
+
+test_mod <- readRDS(Sys.glob(paste0(base_path, "cv_sample_B_test/global_vols_totalTRUE_logAgeTRUE_pbmods/model_objs/sGMV_*_test_full_mod.rds")))
+
+test_mod$call$data <- "df"
+test_mod$call$family <- test_mod$family[[1]]
+list_predictors(test_mod)
+
+sGMV_fan_test <- make_centile_fan(gamlssModel=test_mod,
+                 df=df,
+                 x_var="logAge_days",
+                 color_var="sexEffect",
+                 get_peaks=TRUE,
+                 desiredCentiles=c(0.25, 0.5, 0.75),
+                 sim_data_list = sim_df1,
+                 label_centiles = "legend",
+                 show_points = FALSE,
+                 x_axis="log_lifespan_fetal",
+                 color_manual = c('-1' = "#c05f0d", '1' = "#38688D"),
+                 color_name = "Sex",
+                 color_labels = c("Female", "Male"))  +
+    theme_linedraw(base_size=15) +
+  theme(legend.position= "bottom", 
+        plot.title = element_blank(), 
+        legend.title = element_blank(),
+        legend.box.spacing = unit(0, "pt")) +
+    labs(x ="Age (years)",
+         y="sGMV (mm3)") +
+    guides(fill=FALSE) +
+    geom_vline(xintercept=log(280, base=10))
+ggsave("./figs/pres/test_fan.png", sGMV_fan_test, dpi=600, bg = "white", width=8, height=8)
+
+sGMV_fan_test <- make_centile_fan(gamlssModel=test_mod,
+                 df=df,
+                 x_var="logAge_days",
+                 color_var="sexEffect",
+                 get_peaks=TRUE,
+                 desiredCentiles=c(0.25, 0.5, 0.75),
+                 sim_data_list = sim_df1,
+                 label_centiles = "legend",
+                 show_points = FALSE,
+                 x_axis="log_lifespan_fetal",
+                 color_manual = c('-1' = "#c05f0d", '1' = "#38688D"),
+                 color_name = "Sex",
+                 color_labels = c("Female", "Male"))  +
+    theme_linedraw(base_size=15) +
+  theme(legend.position= "bottom", 
+        plot.title = element_blank(), 
+        legend.title = element_blank(),
+        legend.box.spacing = unit(0, "pt")) +
+    labs(x ="Age (years)",
+         y="sGMV (mm3)") +
+    guides(fill=FALSE) +
+    geom_vline(xintercept=log(280, base=10))
+ggsave("./figs/pres/test_fan.png", sGMV_fan_test, dpi=600, bg = "white", width=8, height=8)
+```
+
+Test trajectories
+
+```{r}
+#read in file
+traject <- readRDS("./data/global_pheno_traj.rds") %>%
+  filter(pheno=="sGMV" & cv_sample == "B")
+
+#mean sex diff trajectory
+sgmv_sexdiff_plt <- traject %>%
+  ggplot() +
+  geom_hline(yintercept=0, color="gray20", linetype = "dashed", linewidth=2) +
+  geom_line(aes(x=logAge_days, y=centile_M_minus_F), 
+            color="#216936FF", linewidth = 2) +
+  theme_linedraw(base_size=15) +
+  theme(legend.position = "none") +
+  format_x_axis("log_lifespan_fetal", traject$logAge_days) +
+  theme(legend.position = "none", axis.title.x = element_blank()) +
+  labs(y="Median")
+
+#variance sex diff trajectory
+sgmv_var_plt <- traject %>%
+  ggplot() +
+  geom_hline(yintercept=0, color="gray20", linetype = "dashed", linewidth=2) +
+  geom_line(aes(x=logAge_days, y=logcv_M_div_F), 
+            color="#216936FF", linewidth = 2) +
+  theme_linedraw(base_size=15) +
+  theme(legend.position = "none") +
+  format_x_axis("log_lifespan_fetal", traject$logAge_days) +
+  labs(y="Variability",
+       x ="Age (years)")
+
+traject_plt <- plot_grid(
+  sgmv_sexdiff_plt,
+  sgmv_var_plt,
+  nrow=2,
+  axis="lr"
+)
+
+ggsave("./figs/pres/traject_plt.png", traject_plt, dpi=600, bg = "white", width=10, height=10)
+ggsave("./figs/pres/traject_plt_wide.png", traject_plt, dpi=600, bg = "white", width=12, height=7)
+```
+
+#Exemplar Trajectories from Each Group
+
+plot formatting prep
+
+trajectory summaries
+```{r}
+group_traj_plt_B <- readRDS("figs/ggobjs/cent_groups_traj_B.rds")
+ggsave("./figs/pres/traject_grp_plt.png", group_traj_plt_B, dpi=600, bg = "white", width=16, height=5)
+```
+
+#Medoids
+```{r}
+kmed_list <- readRDS(paste0(base_path,"figs/ggobjs/median_kmedoid_clust_B_main.rds"))
+medoids <- kmed_list[[3]]
+
+medoid_df <- kmed_list[[1]] %>%
+  filter(pheno %in% medoids)
+
+offset <- 0.05   # distance from the y = 0 line, in y-axis units; smaller = closer
+
+label_df <- medoid_df %>%
+  group_by(pheno) %>%
+  slice_max(abs(centile_M_minus_F_agez), n = 1, with_ties = FALSE) %>%
+  ungroup() %>%
+  mutate(y_pos = centile_M_minus_F_agez * 0.5, vj = 0.5)
+
+medoid_plt <- ggplot(medoid_df) +
+  geom_hline(yintercept=0, color="gray20", linetype = "dashed", linewidth=2) +
+  geom_line(aes(x=age_days, y=centile_M_minus_F_agez, color=as.factor(cluster), group=pheno), 
+            linewidth = 2) +
+  geom_text(data = label_df,
+            aes(x = age_days, y = y_pos, label = pheno,
+                color = as.factor(cluster)),
+            vjust = 0.5, hjust = "inward",
+            size = 5, fontface = "bold", show.legend = FALSE) +
+  theme_classic(base_size=15) +
+  scale_color_manual(values=c("2"="#FA9A16", "1" ="#1676FA")) +
+  reformat_x(medoid_df$age_days) +
+  theme(legend.position = "bottom") +
+  labs(y="Sex Diff. in Median", color="Cluster", x="Age (years)")
+ggsave("./figs/pres/medoid_plt.png", medoid_plt, dpi=600, bg = "white", width=9, height=7)
+```
+
+#Case-Control
+```{r}
+cent_disagree_plt <- readRDS("figs/ggobjs/cent_disagree_bar_plt.rds")
+
+cent_disagree_plt <- cent_disagree_plt + 
+  theme_linedraw(base_size = 15) +
+  theme(axis.text.x = element_text(angle = 90, vjust = .5,  hjust=1),
+        axis.title.x=element_blank())
+ggsave("./figs/pres/cent_disagree_barplt.png", cent_disagree_plt, dpi=600, bg = "white", width=8, height=5)
+
+cent_disagree_plt2 <- cent_disagree_plt + 
+  theme_linedraw(base_size = 15) +
+  theme(axis.text.x = element_text(angle = 45, vjust = 1, hjust=1),
+        axis.title.x=element_blank()) +
+  facet_wrap(~dx_tested)
+```
+
+brain plot
+
+```{r}
+dx_brain_plt <- readRDS("figs/ggobjs/dx_totalFALSE_brain_plt.rds")
+brain <- plot_grid(
+  NULL,
+  plot_grid(
+    dx_brain_plt[[1]],
+    dx_brain_plt[[2]],
+    align = "hv",
+    axis= c("lr"),
+    nrow=2,
+    rel_heights = c(5, 1.1)
+  ),
+  dx_brain_plt[[3]],
+  ncol=3,
+  rel_widths=c(0.3, 20,1)
+)
+
+ggsave()
+```

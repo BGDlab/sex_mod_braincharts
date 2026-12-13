@@ -1,7 +1,6 @@
 ---
 title: "Format Figures"
-output: h
-tml_document
+output: html_document
 date: "2026-02-04"
 ---
 
@@ -10,16 +9,16 @@ knitr::opts_chunk$set(echo = TRUE)
 ```
 
 ```{r}
-setwd("/mnt/isilon/bgdlab_processing/Margaret/sex_mod_revision")
+setwd("/mnt/isilon/bgdlab_processing/Margaret/sex_mod_pvc")
 ```
 
-```{r, warning=FALSE}}
+```{r, warning=FALSE}
 if(!require('pacman')) {
   install.packages('pacman')
 }
-pacman::p_load(data.table, ggplot2, tidyverse, ggrepel, gamlss, ggseg, ggsegExtra, RESI, paletteer, gcplyr, legendry, cowplot)
+pacman::p_load(data.table, ggplot2, tidyverse, ggrepel, gamlss, ggseg, ggsegExtra, RESI, paletteer, gcplyr, legendry, cowplot, ragg, systemfonts)
 
-devtools::install_github("BGDlab/gamlssTools", force=TRUE)
+devtools::install_github("BGDlab/gamlssTools@dev", force=TRUE)
 library(gamlssTools)
 
 sa_list <- readRDS("./pheno_lists/cortical_surf.rds")
@@ -31,33 +30,24 @@ pheno_list <- c(sa_list, ct_list, vol_list, global_list, sub_list)
 #visualizing ventricles separately
 vent_list <- c("CSF", "SUBC.Left.Lateral.Ventricle", "SUBC.Right.Lateral.Ventricle", "SUBC.3rd.Ventricle", "SUBC.4th.Ventricle")
 
-base_path<- "/mnt/isilon/bgdlab_processing/Margaret/sex_mod_revision/"
+base_path<- "/mnt/isilon/bgdlab_processing/Margaret/sex_mod_pvc/"
 # install.packages("remotes")
 #remotes::install_github("BGDlab/ggsegTissue", force=TRUE)
 library(ggsegTissue)
+assignInNamespace(".rebuild_tol", 1e-8, "gamlssTools")
 ```
 
-```{r}
-#reformat x to keep birth label
-reformat_x <- function(x_values, simplified=FALSE){
-  tickLabels <- c()
-  tickMarks <- c()
-  if(simplified==TRUE){
-    for (year in c(0, 25, 50, 75, 100)) {
-     tickMarks <- append(tickMarks, year * 365.25 + 280)
-    }
-    tickLabels <- c("Birth", "25", "50", "75", "100")
-  } else {
-    for (year in seq(0, 100, by = 10)) {
-      tickMarks <- append(tickMarks, year * 365.25 + 280)
-    }
-    tickLabels <- c("Birth", "10", "20", "30", "40", "50", "60", "70", "80", "90", "100")
-  }
-  
-  unit_lab <- "(years)"
-  list(scale_x_continuous(breaks = tickMarks, labels = tickLabels), labs(x = paste("Age at Scan", unit_lab)))
-}
+Journal specs (7.25 in wide, 8 pt text, 9 pt bold panel letters, 1200 dpi), shared layouts, and
+the panels styled here.
 
+```{r}
+source("code/fig_specs.R")   # also defines outline_key(), which the saved brain plots need
+
+birth_line <- geom_vline(xintercept = log(280, base = 10), linewidth = 0.3, color = "gray")
+
+#trying new ggtheme
+FIG_THEME   <- theme_minimal
+BRAIN_THEME <- theme_minimal
 ```
 
 #FIGURE 1: Age-by-Sex Effects
@@ -71,61 +61,52 @@ test_mod <- readRDS(Sys.glob(paste0(base_path, "cv_sample_B_test/global_vols_tot
 test_mod$call$data <- "df"
 test_mod$call$family <- test_mod$family[[1]]
 
-sim_df <- sim_data(df, "logAge_days", factor_var="sexMale", special_term = "sexMale_x_logAge = sexMale * logAge_days")
-vars_of_interest <- c("sexMale_x_logAge", "logAge_days", "sexMale")
+sim_df <- sim_data(df, "logAge_days", factor_var="sexEffect")
+vars_of_interest <- c("sexMale_x_logAge", "logAge_days", "sexEffect")
 resid_terms <- setdiff(list_predictors(test_mod), vars_of_interest)
 
-sGMV_fan <- make_centile_fan(gamlssModel=test_mod,
+sGMV_fan_raw <- make_centile_fan(gamlssModel=test_mod,
                  df=df,
                  x_var="logAge_days",
-                 color_var="sexMale",
+                 color_var="sexEffect",
                  get_peaks=TRUE,
                  desiredCentiles=c(0.05, 0.25, 0.5, 0.75, 0.95),
                  sim_data_list = sim_df,
                  remove_point_effect = resid_terms,
                  label_centiles = "legend",
                  x_axis="log_lifespan_fetal",
-                 point_color_manual = c('0' = "#F4A15BFF", '1' = "#8CB3D1FF"),
-                 color_manual = c('0' = "#c05f0d", '1' = "#38688D"),
+                 point_color_manual = c('-1' = "#F4A15BFF", '1' = "#8CB3D1FF"),
+                 color_manual = c('-1' = "#c05f0d", '1' = "#38688D"),
                  color_name = "Sex",
-                 color_labels = c("Female", "Male"))  +
-    theme_linedraw() +
-  theme(legend.position = "bottom", plot.title = element_blank()) +
-    labs(title=paste("sGMV validation model"),
-         x ="Age (years)",
-         y="Subcortical Gray Matter Volume (mm3)") +
-    guides(fill=FALSE) +
-    geom_vline(xintercept=log(280, base=10))
+                 color_labels = c("Female", "Male"))
+
+# format
+panels1 <- list(sGMV_fan_raw  +
+         theme_fig(theme_minimal) +
+         theme(legend.position = "bottom", legend.box = "vertical",
+               legend.spacing.y = unit(0, "pt"), legend.margin = margin(0, 0, 0, 0)) +
+         labs(x = "Age (years)", y = "Subcortical Gray Matter Volume (mm\u00b3)") +
+         guides(fill = "none", color = guide_legend(override.aes = list(size = 2.2))) +
+         birth_line)
 ```
+
 ```{r}
 age_by_sex_plt <- readRDS("figs/ggobjs/agebysex_B.rds")
-
-age_by_sex_plt_wrap <- plot_grid(
-  age_by_sex_plt[[2]], 
-  age_by_sex_plt[[3]],
-  ncol = 1,
-  rel_heights = c(5,1.05),
-  align = "v",
-  axis = "lr"
-)
 ```
 
-try to combine
 
 ```{r}
-#sGMV_fan <- plot_grid(NULL, sGMV_fan, NULL, ncol=1, rel_heights=c(1,6,1))
+# Fig 1: A = centile fan | B = age-by-sex brain plot + vertical legend
+layout_fig1 <- function(fan, brain) {
+  leg <- brain_legend(brain[[2]], "right", bar_length = 1.2)
+  right <- plot_grid(brain_stack(brain), leg, nrow = 1, rel_widths = c(1, .3))
+  list(plot = pg(fan, right, nrow = 1, rel_widths = c(1.45, 1), labels = c("A", "B")),
+       height = 4.6)
+}
 
-fig1 <- plot_grid(sGMV_fan,
-                  age_by_sex_plt_wrap, 
-                  age_by_sex_plt[[4]],
-                  nrow=1, ncol=3, 
-                  rel_widths=c(4,2.1,.5), 
-                  labels=c("A", "B", ""))
-
-ggsave("figs/fig1.png", fig1, width=12.5, height=8, dpi=300, bg = "white")
+fig1 <- layout_fig1(panels1[[1]], age_by_sex_plt)
+save_fig("fig1", fig1$plot, height = fig1$height)
 ```
-
-
 
 #FIGURE 2: Sex Effects Controlling for Total Size
 
@@ -140,203 +121,96 @@ test_mod$call$data <- "df"
 test_mod$call$family <- test_mod$family[[1]]
 list_predictors(test_mod)
 
-sim_df1 <- sim_data(df, "logAge_days", factor_var="sexMale", special_term = c("sexMale_x_logAge = sexMale * logAge_days", "TBV=0"))
-vars_of_interest <- c("sexMale_x_logAge", "logAge_days", "sexMale", "TBV")
-resid_terms <- setdiff(list_predictors(test_mod), vars_of_interest)
-
-sGMV_fan_tbv <- make_centile_fan(gamlssModel=test_mod,
+sim_df1 <- sim_data(df, "logAge_days", factor_var="sexEffect")
+sGMV_fan_tbv_raw <- make_centile_fan(gamlssModel=test_mod,
                  df=df,
                  x_var="logAge_days",
-                 color_var="sexMale",
+                 color_var="sexEffect",
                  get_peaks=TRUE,
                  desiredCentiles=c(0.05, 0.25, 0.5, 0.75, 0.95),
                  sim_data_list = sim_df1,
                  label_centiles = "legend",
                  show_points = FALSE,
                  x_axis="log_lifespan_fetal",
-                 color_manual = c('0' = "#c05f0d", '1' = "#38688D"),
+                 color_manual = c('-1' = "#c05f0d", '1' = "#38688D"),
                  color_name = "Sex",
-                 color_labels = c("Female", "Male"))  +
-    theme_linedraw() +
-  theme(legend.position= "bottom", 
-        plot.title = element_blank(), 
-        legend.title = element_blank(),
-        legend.box.spacing = unit(0, "pt")) +
-    labs(x ="Age (years)",
-         y="sGMV (mm3)") +
-    guides(fill=FALSE) +
-    geom_vline(xintercept=log(280, base=10))
+                 color_labels = c("Female", "Male"))
 ```
 
-
 ```{r}
-#read in file
+#mean and variance sex-difference trajectories
 traject <- fread(paste0(base_path, "cv_sample_B_test/global_vols_totalTRUE_logAgeTRUE_pbmods/cent_csvs/sGMV_uniform_sexdiffs.csv"), stringsAsFactors = TRUE, na.strings = c("", '""'))
 
-#mean sex diff trajectory
-sgmv_sexdiff_plt <- traject %>%
-  ggplot() +
-  geom_hline(yintercept=0, color="gray", linetype = "dashed") +
-  geom_line(aes(x=logAge_days, y=centile_M_minus_F), color="#216936FF") +
-  theme_linedraw() +
-  theme(legend.position = "none") +
-  format_x_axis("log_lifespan_fetal", traject$logAge_days) +
-  theme(legend.position = "none", axis.title.x = element_blank()) +
-  labs(y="Sex Difference in\nMedian Trajectory")
-
-#variance sex diff trajectory
-sgmv_var_plt <- traject %>%
-  ggplot() +
-  geom_hline(yintercept=0, color="gray", linetype = "dashed") +
-  geom_line(aes(x=logAge_days, y=logcv_M_div_F), color="#216936FF") +
-  theme_linedraw() +
-  theme(legend.position = "none") +
-  format_x_axis("log_lifespan_fetal", traject$logAge_days) +
-  labs(y="Sex Difference in\nVariability (ln(CVR))",
-       x ="Age (years)")
+# Fig 2A-C: size-corrected sGMV fan (no points) + sex-difference trajectories
+fig2_panels <- function(fan, traject) {
+  traj_plot <- function(y, ylab) {
+    ggplot(traject) +
+      geom_hline(yintercept = 0, color = "gray", linetype = "dashed", linewidth = 1) +
+      geom_line(aes(x = logAge_days, y = .data[[y]]), color = "#216936FF") +
+      theme_fig() +
+      theme(legend.position = "none") +
+      format_x_axis("log_lifespan_fetal", traject$logAge_days) +
+      labs(y = ylab, x = "Age (years)")
+  }
+  list(
+    fan = fan +
+      theme_fig() +
+      theme(legend.position = "bottom", legend.box = "vertical", legend.title = element_blank(),
+            legend.spacing.y = unit(0, "pt"), legend.margin = margin(0, 0, 0, 0),
+            legend.box.spacing = unit(2, "pt")) +
+      labs(x = "Age (years)", y = "sGMV (mm\u00b3)") +
+      guides(fill = "none", color = guide_legend(override.aes = list(size = 2.2))) +
+      birth_line,
+    sexdiff = traj_plot("centile_M_minus_F", "Sex Difference in\nMedian Trajectory") +
+      theme(axis.title.x = element_blank()),
+    var = traj_plot("logcv_M_div_F", "Sex Difference in\nVariability (ln(CVR))")
+  )
+}
+panels2 <- fig2_panels(sGMV_fan_tbv_raw, traject)
 ```
 
-combine trajectory plots
+brain plots: sex effect, median and sigma sex dominance
 
-```{r}
-sGMV_fan <- plot_grid(sGMV_fan_tbv, 
-                      plot_grid(sgmv_sexdiff_plt, sgmv_var_plt,
-                      ncol=1, 
-                      nrow=2,
-                      rel_widths=c(1,1),
-                      align = "hv",
-                      labels=c("B", "C"),
-                      label_size = 12,
-                      hjust=-.1,
-                      vjust=-1),
-                      ncol=1,
-                      rel_heights=c(3,2),
-                      labels=c("A", ""),
-                      label_size=12)
-```
-
-
-brain plots
 ```{r}
 sex_plt <- readRDS("figs/ggobjs/full_plt_tot_sex_B.rds")
-sex_plt[[1]] <- sex_plt[[1]] + theme(strip.text.x = element_blank(), strip.background.x = element_blank())
-
-sex_plt_wrap <- plot_grid(
-  sex_plt[[1]],
-  sex_plt[[2]], 
-  sex_plt[[3]],
-  sex_plt[[4]],
-  ncol = 1,
-  rel_heights = c(.85, 4.5, .93, .7),
-  align = "v",
-  axis = "lr"
-)
-```
-
-
-sex dominance
-```{r}
 sex_dom <- readRDS("figs/ggobjs/cent_dom_B.rds")
-sex_dom[[1]] <- sex_dom[[1]] + theme(strip.text.x = element_blank(), strip.background.x = element_blank())
-
 sig_sex_dom <- readRDS("figs/ggobjs/sig_dom_B.rds")
-sig_sex_dom[[1]] <- sig_sex_dom[[1]] + theme(strip.text.x = element_blank(), strip.background.x = element_blank())
 ```
 
 ```{r}
-#median
-#try adding legend label
-legend_labeled <- ggdraw(sex_dom[[4]]) +
-  draw_label("Female",   x = 0.18, y = 0.5, size = 9, hjust = 0.5, fontface = "italic") +
-  draw_label("Male", x = 0.7, y = 0.5, size = 9, hjust = 0.5, fontface = "italic")
+# Fig 2: top row = A fan | B/C sex-difference trajectories;
+#        bottom row = D sex effect, E median dominance, F sigma dominance brain plots
+layout_fig2 <- function(fan, sexdiff, var, sex_brain, dom_brain, sig_brain) {
+  traj <- pg(sexdiff, var, ncol = 1, align = "v", axis = "lr", rel_heights = c(1, 1.1),
+             labels = c("B", "C"))
+  top <- pg(fan, traj, nrow = 1, rel_widths = c(1.2, 1), labels = c("A", ""))
 
-sex_dom_median <- plot_grid(
-  sex_dom[[1]],
-  sex_dom[[2]], 
-  sex_dom[[3]],
-  legend_labeled,
-  ncol = 1,
-  rel_heights = c(.85, 4.5, .93, .7),
-  align = "v",
-  axis = "lr"
-)
-
-#sigma
-#try adding legend label
-sig_legend_labeled <- ggdraw(sig_sex_dom[[4]]) +
-  draw_label("Female",   x = 0.18, y = 0.5, size = 9, hjust = 0.5, fontface = "italic") +
-  draw_label("Male", x = 0.7, y = 0.5, size = 9, hjust = 0.5, fontface = "italic")
-
-sex_dom_sigma <- plot_grid(
-  sig_sex_dom[[1]],
-  sig_sex_dom[[2]], 
-  sig_sex_dom[[3]],
-  sig_legend_labeled,
-  ncol = 1,
-  rel_heights = c(.85, 4.5, .93,.7),
-  align = "v",
-  axis = "lr"
-)
+  mf <- c("Female", "Male")
+  bottom <- pg(
+    brain_stack(sex_brain, legend = brain_legend(sex_brain[[2]], "bottom")),
+    brain_stack(dom_brain, legend = brain_legend(dom_brain[[2]], "bottom", end_labels = mf)),
+    brain_stack(sig_brain, legend = brain_legend(sig_brain[[2]], "bottom", end_labels = mf)),
+    nrow = 1, labels = c("D", "E", "F"))
+  list(plot = plot_grid(top, bottom, ncol = 1, rel_heights = c(2.6, 4.8)),
+       height = 7.8)
+}
+fig2 <- layout_fig2(panels2$fan, panels2$sexdiff, panels2$var, sex_plt, sex_dom, sig_sex_dom)
+save_fig("fig2", fig2$plot, height = fig2$height)
 ```
-try to combine
-
-```{r}
-fig2 <- plot_grid(sGMV_fan,
-                  NULL,
-                  sex_plt_wrap,
-                  NULL,
-                  sex_dom_median,
-                  NULL,
-                  sex_dom_sigma,
-                  nrow=1, ncol=7, 
-                  rel_widths=c(1.8,.05,1,.05,1,.05,1), 
-                  labels=c("", "D", "", "E","", "F", ""),
-                  label_size = 12)
-
-ggsave("figs/fig2.png", fig2, width=19, height=11, dpi=300, bg = "white")
-```
-
 
 #FIGURE 3: Sex Effects Over the Lifespan
 
-barplot
-
 ```{r}
 barplot <- readRDS("figs/ggobjs/cent_groups_barplt_B.rds")
-legend <- get_legend(barplot, "bottom")
-barplot_final <- barplot + theme(legend.position="none")
-```
-
-median group trajectories
-
-```{r}
-cent_traj_group <- readRDS("figs/ggobjs/cent_groups_traj_B.rds") + 
+cent_traj_group <- readRDS("figs/ggobjs/cent_groups_traj_B.rds") +
   labs(y="Std. Median Sex Difference")
-```
-
-
-median group
-```{r}
 cent_group <- readRDS("figs/ggobjs/cent_groups_brain_B.rds")
-
-cent_group[[1]] <- cent_group[[1]] + theme(strip.text.x = element_blank(), strip.background.x = element_blank())
-
-cent_group_wrap <- plot_grid(
-  cent_group[[1]],
-  cent_group[[2]], 
-  cent_group[[3]],
-  ncol = 1,
-  rel_heights = c(.85, 4.5, .93),
-  align = "v",
-  axis = "lr"
-)
 ```
 
 medoid trajectories
 
 ```{r}
-kmed_list <- readRDS(paste0(base_path,"figs/ggobjs/median_kmedoid_clust_B.rds"))
-elbow <- kmed_list[[2]]
+kmed_list <- readRDS(paste0(base_path,"figs/ggobjs/median_kmedoid_clust_B_main.rds"))
 medoids <- kmed_list[[3]]
 
 medoid_df <- kmed_list[[1]] %>%
@@ -347,113 +221,79 @@ medoid_df %>%
   group_by(pheno) %>%
   summarise(cluster = unique(cluster))
 
-medoid_plt <- ggplot(medoid_df) +
-  geom_hline(yintercept=0, color="gray20", linetype = "dashed") +
-  geom_line(aes(x=age_days, y=centile_M_minus_F_z, color=as.factor(cluster), group=pheno)) +
-  facet_wrap(~cluster_label, nrow=2) +
-  theme_minimal() +
-  scale_color_manual(values=c("2"="#FA9A16", 
-                              "1" ="#1676FA")) +
-  theme(legend.position = "none") +
-  reformat_x(medoid_df$age_days) +
-  labs(y="Sex Difference in Median", x="Age (years)")
+panels3 <- list(
+    elbow = restyle(kmed_list[[2]]) +
+      labs(y = "Average\nSilhouette Width", x = "Number of Clusters"),
+    medoid = ggplot(medoid_df) +
+      geom_hline(yintercept = 0, color = "gray20", linetype = "dashed", linewidth = 1) +
+      geom_line(aes(x = age_days, y = centile_M_minus_F_agez, color = as.factor(cluster), group = pheno)) +
+      #facet_wrap(~cluster_label, nrow = 1) +
+      theme_fig(theme_minimal) +
+      scale_color_manual(values = c("2" = "#FA9A16", "1" = "#1676FA")) +
+      theme(legend.position = "none") +
+      reformat_x(medoid_df$age_days, simplified = TRUE) +
+      labs(y = "Sex Difference in Median", x = "Age (years)")
+  )
 ```
-
 
 ```{r}
-#update colors, etc
-elbow <- elbow + theme(plot.title=element_blank()) +
-  labs(y="Average\nSilhouette Width", 
-       x="Number of Clusters")
+# Fig 3: top = A group brain plot | B group barplot over C group trajectories, shared legend;
+#        bottom = D silhouette elbow | E cluster medoid trajectories
+layout_fig3 <- function(group_brain, barplot, traj, elbow, medoid) {
+  leg <- brain_legend(barplot, "bottom", nrow = 2, title_position = "left")
+  traj <- suppressMessages(restyle(traj) + reformat_x(simplified = TRUE))
+  right <- pg(restyle(barplot) + theme(legend.position = "none"), traj,
+              ncol = 1, rel_heights = c(1, 1.2), align = "v", axis = "l", labels = c("B", "C"))
+  top <- pg(brain_stack(group_brain), right, nrow = 1, rel_widths = c(1, 2.5), labels = c("A", ""))
+  bottom <- pg(restyle(elbow), restyle(medoid), nrow = 1, rel_widths = c(1, 2.1),
+               labels = c("D", "E"))
+  list(plot = plot_grid(top, leg, bottom, ncol = 1, rel_heights = c(4.1, .4, 1.8)),
+       height = 6.4)
+}
+
+fig3 <- layout_fig3(cent_group, barplot, cent_traj_group, panels3$elbow, panels3$medoid)
+save_fig("fig3", fig3$plot, height = fig3$height)
 ```
-
-combining
-
-```{r}
-top_down <- plot_grid(
-  plot_grid(
-    cent_group_wrap,
-  #barplot and trajectories
-  plot_grid(
-    barplot_final, 
-    cent_traj_group, 
-    nrow=2, 
-    rel_heights = c(2,3),
-    labels = c("B", "C")),
-  #brain plot
-    labels = c("A", ""),
-    ncol=2, rel_widths = c(1.3,3)),
-  #finally add shared legend
-  cent_group[[4]],
-  nrow=2, 
-  rel_heights = c(10,1)
-)
-
-data_driven <- plot_grid(
-  elbow,
-  medoid_plt,
-  nrow=2,
-  rel_heights = c(1,2),
-  labels = c("D", "E")
-)  
-
-med_plt <-plot_grid(
-  top_down, 
-  data_driven,
-  ncol=2,
-  rel_widths = c(4.3,1.6))
-
-ggsave("figs/fig3.png", med_plt, width=16, height=8.5, dpi=300, bg = "white")
-```
-
 
 #FIGURE 5: Case-Control Differences
 
 ```{r}
 #brain plot
-dx_brain_plt <- readRDS("figs/ggobjs/dx_brain_plt.rds")
+dx_brain_plt <- readRDS("figs/ggobjs/dx_totalFALSE_brain_plt.rds")
 
 #global pheno boxplots
-dx_bxplt <- readRDS("figs/ggobjs/dx_bxplt.rds")
+dx_bxplt <- readRDS("figs/ggobjs/dx_totalFALSE_bxplt.rds")
 
 #change bar plots
 cent_disagree_plt <- readRDS("figs/ggobjs/cent_disagree_bar_plt.rds")
 ```
-try combining
 
 ```{r}
-upper_row <- plot_grid(
-  NULL,
-  plot_grid(
-    dx_brain_plt[[1]],
-    dx_brain_plt[[2]],
-    align = "hv",
-    axis= c("lr"),
-    nrow=2,
-    rel_heights = c(5, 1.1)
-  ),
-  dx_brain_plt[[3]],
-  ncol=3,
-  rel_widths=c(0.3, 20,1)
-)
+# Fig 5: A = case-control brain plot (one column per diagnosis) + legend;
+#        B = global-phenotype boxplots | C = model-disagreement bars, side by side
+#        (each re-faceted to `ncol` columns so the angled tick labels have room)
+layout_fig5 <- function(dx_brain, boxplot, disagree, ncol = 2) {
+  leg <- brain_legend(dx_brain[[1]], "right", bar_length = 1.2)
+  # six columns make the subcortex row too short for "Subcortical" on one line
+  brain <- stack_panels(list(restyle(dx_brain[[1]], space = FALSE, base = BRAIN_THEME),
+                            relabel_facets(restyle(dx_brain[[2]], space = FALSE, base = BRAIN_THEME),
+                                           c("Subcortical Vol" = "Subcort.\nVol"))))
+  brain <- gtable::gtable_add_rows(brain, unit(6, "pt"), pos = 0)   # room for "A"
+  brain <- gtable::gtable_add_rows(brain, unit(4, "pt"))            
+  top <- plot_grid(brain, leg, nrow = 1, rel_widths = c(1, .08))
 
-lower_row <- plot_grid(
-  dx_bxplt,
-  cent_disagree_plt,
-  nrow=1, ncol=2,
-  rel_widths=c(2.5,1),
-  labels = c("B", "C")
-)
+  boxplot <- set_text_size(rewrap(restyle(boxplot), ncol)) +
+    theme(legend.position = "bottom")
+  disagree <- rewrap(restyle(disagree), ncol) +
+    theme(legend.position = "bottom") +
+    labs(fill = "Brain Chart Model")
+  # same facet grid in both, so align their panel rows
+  bottom <- pg(boxplot, disagree, nrow = 1, align = "h", axis = "tb", labels = c("B", "C"))
 
-fig5 <- plot_grid(
-  upper_row,
-  lower_row, 
-  ncol = 1,
-  rel_heights = c(1.15,1),
-  labels=c("A","")
-)
+  list(plot = pg(top, bottom, ncol = 1, rel_heights = c(1, 1), labels = c("A", "")),
+       height = 6)
+}
 
-ggsave("figs/fig5.png", fig5, width=17, height=13, dpi=300, bg = "white")
-
+fig5 <- layout_fig5(dx_brain_plt, dx_bxplt, cent_disagree_plt)
+save_fig("fig5", fig5$plot, height = fig5$height)
 ```
-

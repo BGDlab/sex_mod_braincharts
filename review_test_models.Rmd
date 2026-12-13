@@ -9,7 +9,7 @@ knitr::opts_chunk$set(echo = TRUE)
 ```
 
 ```{r}
-setwd("/mnt/isilon/bgdlab_processing/Margaret/sex_mod_revision")
+setwd("/mnt/isilon/bgdlab_processing/Margaret/sex_mod_pvc")
 ```
 
 ```{r, warning=FALSE}
@@ -29,7 +29,25 @@ names(output_fread) <- paths
 
 length(output_fread)
 
+# age (days) & sex of each test model's fit data, from the matching model_sums/*_summary.csv
+demo_cols <- c("age_days_min", "age_days_mean", "age_days_max", "age_days_sd", "pct_female")
+sum_paths <- sub("_LRtest\\.csv$", "_summary.csv", paths)
+stopifnot("missing model_sums/*_summary.csv for some LRtest files" = all(file.exists(sum_paths)))
+fit_demo <- lapply(sum_paths, fread)
+names(fit_demo) <- paths #key by LRtest path to join on `file`
+fit_demo <- bind_rows(fit_demo, .id = "file")
+missing_demo <- setdiff(demo_cols, names(fit_demo))
+if (length(missing_demo) > 0) {
+  warning("summary csvs lack ", paste(missing_demo, collapse = ", "), " (fit before df_demo_stats() was added) - filling NA")
+  fit_demo <- fit_demo %>% mutate(!!!setNames(rep(list(NA_real_), length(missing_demo)), missing_demo))
+}
+fit_demo <- fit_demo %>% dplyr::select(file, all_of(demo_cols))
+stopifnot(!anyDuplicated(fit_demo$file))
+n_no_demo <- sum(!complete.cases(fit_demo))
+if (n_no_demo > 0) warning(n_no_demo, " model(s) have no fit-data age/sex stats")
+
 LR.df <- bind_rows(output_fread, .id="file") %>%
+  left_join(fit_demo, by = "file") %>%
   mutate(cv_sample = stringr::str_extract(file, "(?<=cv_sample_)[A-Za-z]+(?=_test)"),
          total = stringr::str_extract(file, "(?<=total)(TRUE|FALSE)"),
          weighted  = stringr::str_detect(file, "weight"),
@@ -38,46 +56,37 @@ LR.df <- bind_rows(output_fread, .id="file") %>%
   dplyr::select(!file)
 ```
 
-```{r, eval=FALSE}
+```{r}
 #main
 LR.df %>%
-  group_by(cv_sample, total, weighted, age2plus) %>%
-  summarise(n_phenos = n_unique(pheno))
-
-A_totalFALSE <- LR.df %>%
-  filter(cv_sample == "A" & total == "FALSE") %>%
-  filter_sensitivity() %>%
-  pull(pheno) %>%
-  unique()
-setdiff(pheno_list, A_totalFALSE)
-
-A_totalTRUE <- LR.df %>%
-  filter(cv_sample == "A" & total == "TRUE") %>%
-  filter_sensitivity() %>%
-  pull(pheno) %>%
-  unique()
-setdiff(pheno_list, A_totalTRUE)
-
-B_totalFALSE <- LR.df %>%
-  filter(cv_sample == "B" & total == "FALSE") %>%
-  filter_sensitivity() %>%
-  pull(pheno) %>%
-  unique()
-setdiff(pheno_list, B_totalFALSE)
-
-B_totalTRUE <- LR.df %>%
-  filter(cv_sample == "B" & total == "TRUE") %>%
-  filter_sensitivity() %>%
-  pull(pheno) %>%
-  unique()
-setdiff(pheno_list, B_totalTRUE)
+  mutate(analysis = case_when(
+           weighted==FALSE & age2plus == FALSE & runnerup == FALSE ~ "main",
+           weighted==TRUE & age2plus == FALSE & runnerup == FALSE ~ "weighted",
+           weighted==FALSE & age2plus == TRUE & runnerup == FALSE ~ "age2plus", #should have no rows
+           weighted==FALSE & age2plus == FALSE & runnerup == TRUE ~ "runnerup"
+         )) %>%
+  group_by(cv_sample, total, analysis) %>%
+  summarise(found = list(unique(pheno)), .groups = "drop") %>%
+  mutate(
+    expected = map2(analysis, as.logical(total), function(a, tot) {
+      base <- if (a == "age2plus") ct_list else pheno_list
+      if (tot) setdiff(base, "TBV") else base
+    }),
+    missing   = map2(expected, found, setdiff),
+    n_phenos  = lengths(found),
+    n_missing = lengths(missing),
+    missing_phenos = map_chr(missing, ~ paste(sort(.x), collapse = ", "))
+  ) %>%
+  select(cv_sample, total, analysis, n_phenos, n_missing, missing_phenos) %>% 
+  filter(n_missing > 0)
 ```
 
 Get RESI effect size
 
 ```{r}
 LR.df2 <- LR.df %>%
-  mutate(resi = fsq2S(fsq),
+ mutate(resi = fsq2S(pmax(fsq, 0)),
+         resi = ifelse(fsq < 0, NA, resi), #guard against neg fsq (full dev > null dev)
     pheno_cat = factor(case_when(
     pheno %in% vent_list ~ "Ventricular Vol",
     pheno %in% global_list ~ "Global Vol",
@@ -106,6 +115,7 @@ LR.df_plot <- LR.df2 %>%
     pheno == "CBV" ~ "Cerebellum",
     TRUE ~ label
   )) %>%
+  mutate(p_val = ifelse(is.na(p_val) & full_dev > null_dev, 1, p_val)) %>% #put worse-fit full mods to 1
   group_by(total, cv_sample, age2plus, weighted, runnerup) %>% #apply FDR correction within each combo
   mutate(
     p.val_fdr = p.adjust(
@@ -116,25 +126,34 @@ LR.df_plot <- LR.df2 %>%
   ungroup() %>%
   mutate(sig_fdr = ifelse(p.val_fdr <=0.05, TRUE, FALSE)) %>%
   mutate(sig_fsq = ifelse(sig_fdr==TRUE, fsq, NA),
-         sig_resi = ifelse(sig_fdr==TRUE, resi, NA))
+         sig_resi = ifelse(sig_fdr==TRUE, resi, NA),
+         sig_r2 = ifelse(sig_fdr==TRUE, pseudo_r2, NA))
+
+#confirm
+stopifnot(LR.df_plot %>% filter(full_dev > null_dev, p.val_fdr <= 0.05) %>% nrow() == 0)
 
 LR.df_plot$cv_sample <- factor(LR.df_plot$cv_sample, levels = c("A", "B"))
 #save for review_trajectories.Rmd
 saveRDS(LR.df_plot, "./data/LR_df_plot.rds")
 ```
 
-```{r, eval=FALSE}
-#check cortical
-setdiff(unique(dk$data$label), unique(LR.df_plot$label)) #corpus callosum is subdivided - remove from dk plots
+find hidden phenos (those not in plot's FOV)
+```{r}
+# (pheno_cat, atlas label) pairs that plot_cv_brain() can actually draw
+atlas_labels <- bind_rows(
+  tidyr::crossing(pheno_cat = c("Regional Vol", "Regional SA", "Regional CT"),
+                  label     = unique(dk_fill$data$label)),
+  tibble(pheno_cat = "Subcortical Vol", label = unique(aseg_fill$data$label)),
+  tibble(pheno_cat = "Global Vol",      label = unique(aseg_all_clean$data$label))
+) %>%
+  filter(!is.na(label))
 
-#check subcortical
-setdiff(unique(aseg$data$label), unique(LR.df_plot$label)) # all included
+not_plotted <- LR.df_plot %>%
+  mutate(pheno_cat = as.character(pheno_cat)) %>%
+  distinct(pheno, pheno_cat, label) %>%
+  anti_join(atlas_labels, by = c("pheno_cat", "label"))
 
-#check global
-setdiff(unique(aseg_all$data$label), unique(LR.df_plot$tissue_class)) # all included
-
-#see what's not included anywhere
-setdiff(unique(LR.df_plot$label), c(unique(dk$data$label), unique(aseg$data$label)))
+not_plotted
 ```
 
 "Left-Accumbens-area", "Right-Accumbens-area", "Left-Cerebellum-Cortex" & "Left-Cerebellum-White-Matter" aren't in field of view for aseg atlas
@@ -151,7 +170,10 @@ all_sum <- LR.df_plot %>%
             n=n(),
             mean_s = mean(sig_resi, na.rm=T),
             min_s = min(sig_resi, na.rm=T),
-            max_s = max(sig_resi, na.rm=T)) %>%
+            max_s = max(sig_resi, na.rm=T),
+            mean_r2 = mean(sig_r2, na.rm=T),
+            min_r2 = min(sig_r2, na.rm=T),
+            max_r2 = max(sig_r2, na.rm=T)) %>%
   ungroup() %>%
   mutate(pct_sig = (n_sig/n)*100,
          analysis = case_when(
@@ -165,7 +187,7 @@ all_sum <- LR.df_plot %>%
            total == TRUE & effect=="sex_age" ~ "size-corrected age-by-sex",
            total == TRUE & effect=="sex_all" ~ "size-corrected sex effect",
          )) %>%
-  select(tested, analysis, cv_sample, n_sig, n, mean_s, min_s, max_s, pct_sig)
+  select(tested, analysis, cv_sample, n_sig, n, mean_s, min_s, max_s, mean_r2, min_r2, max_r2, pct_sig)
 all_sum 
 
 #look at just CT for age2plus
@@ -181,9 +203,9 @@ ct_sum <- LR.df_plot %>%
   mutate(pct_sig = (n_sig/n)*100,
          analysis = case_when(
            weighted==FALSE & age2plus == FALSE & runnerup == FALSE ~ "main",
-           weighted==TRUE & age2plus == FALSE & runnerup == FALSE ~ "weighted", #should have no rows
+           weighted==TRUE & age2plus == FALSE & runnerup == FALSE ~ "weighted",
            weighted==FALSE & age2plus == TRUE & runnerup == FALSE ~ "age2plus",
-           weighted==FALSE & age2plus == FALSE & runnerup == TRUE ~ "runnerup" #should have no rows
+           weighted==FALSE & age2plus == FALSE & runnerup == TRUE ~ "runnerup"
          ),
          tested = case_when(
            total == FALSE & effect == "sex_age" ~ "age-by-sex",
@@ -194,6 +216,13 @@ ct_sum <- LR.df_plot %>%
 ct_sum
 ```
 
+find NS size-corrected sex effects
+```{r}
+LR.df_plot %>%
+  filter_sensitivity() %>%
+  filter(effect=="sex_all" & total==TRUE & sig_fdr==FALSE)
+```
+
 #Non-Corrected Model
 
 ```{r}
@@ -201,13 +230,8 @@ LR.df_uncor <- LR.df_plot %>%
   dplyr::filter(total==FALSE) %>%
   filter_sensitivity() #remove sensitivity analysis rows
 
-LR.df_uncor %>%
-  group_by(cv_sample) %>%
-  summarise(n_sig = sum(sig_fdr==TRUE),
-            n=n(),
-            mean_s = mean(sig_resi, na.rm=T),
-            mean_fsq = mean(sig_fsq, na.rm=T)) %>%
-  mutate(pct_sig = (n_sig/n)*100)
+all_sum %>% 
+  filter(analysis=="main" & tested == "age-by-sex")
 
 ggplot(LR.df_uncor) +
   geom_histogram(aes(x=sig_resi, fill=pheno_cat), position='identity', alpha=0.6) +
@@ -215,13 +239,19 @@ ggplot(LR.df_uncor) +
 
 range(LR.df_uncor$sig_fsq, na.rm=T)
 range(LR.df_uncor$sig_resi, na.rm=T)
+range(LR.df_uncor$pseudo_r2, na.rm=T)
+
+#NS regions
+LR.df_uncor %>% filter(sig_fdr==FALSE) %>%
+  select(cv_sample, pheno)
 ```
 
 ```{r}
 #removing ventricles for visualization:
 LR.df_uncor_novent <- LR.df_uncor %>%
-  filter(!(pheno %in% vent_list))
+  filter(!(pheno %in% c(vent_list, not_plotted$pheno)))
 range(LR.df_uncor_novent$resi)
+stopifnot(max(LR.df_uncor_novent$resi) < .1)
 full_plt_uncor <- plot_cv_brain(df = LR.df_uncor_novent, 
                           fill_var = resi, 
                           fill_name = "S", 
@@ -275,8 +305,9 @@ Sensitivity analyses with inverse weighting by euler
 LR.df_w_novent <- LR.df_plot %>%
   filter(total==FALSE) %>%
   filter_sensitivity(keep="weighted") %>%
-  filter(!(pheno %in% vent_list))
+  filter(!(pheno %in% c(vent_list, not_plotted$pheno)))
 range(LR.df_w_novent$resi)
+stopifnot(max(LR.df_w_novent$resi)<.1)
 full_plt_uncor <- plot_cv_brain(df = LR.df_w_novent, 
                           fill_var = resi, 
                           fill_name = "S", 
@@ -288,7 +319,7 @@ full_plt_uncor <- plot_cv_brain(df = LR.df_w_novent,
                           include_global = TRUE, 
                           rel_widths = c(3, .6),
                           direction = -1,
-                          fill_values = NULL) #keeping same scale from unweighted models
+                          fill_values = NULL)
 
 ggsave("figs/supplement/resi_uncorrected_weight.png", full_plt_uncor, dpi=600, height=8.5, width=7.1, bg = "white")
 ```
@@ -320,8 +351,9 @@ similar but slightly larger S, slightly fewer significant regions
 LR.df_w_novent <- LR.df_plot %>%
   filter(total==FALSE) %>%
   filter_sensitivity(keep="age2plus") %>%
-  filter(!(pheno %in% vent_list))
+  filter(!(pheno %in% c(vent_list, not_plotted$pheno)))
 range(LR.df_w_novent$resi)
+stopifnot(max(LR.df_w_novent$resi) < .1)
 full_plt_uncor <- plot_cv_brain(df = LR.df_w_novent, 
                           fill_var = resi, 
                           fill_name = "S", 
@@ -347,8 +379,9 @@ Sensitivity analyses
 LR.df_w_novent <- LR.df_plot %>%
   filter(total==FALSE) %>%
   filter_sensitivity(keep="runnerup") %>%
-  filter(!(pheno %in% vent_list))
+  filter(!(pheno %in% c(vent_list, not_plotted$pheno)))
 range(LR.df_w_novent$resi)
+stopifnot(max(LR.df_w_novent$resi) < 0.1)
 full_plt_uncor <- plot_cv_brain(df = LR.df_w_novent,
                           fill_var = resi,
                           fill_name = "S",
@@ -374,15 +407,8 @@ LR.df_tot <- LR.df_plot %>%
   dplyr::filter(total==TRUE & effect=="sex_age") %>%
   filter_sensitivity()
 
-LR.df_tot %>%
-group_by(cv_sample) %>%
-  summarise(n_sig = sum(sig_fdr==TRUE),
-            n=n(),
-            mean_fsq = mean(sig_fsq, na.rm=T),
-            mean_s = mean(sig_resi, na.rm=T),
-            min_s = min(sig_resi, na.rm=T),
-            max_s = max(sig_resi, na.rm=T)) %>%
-  mutate(pct_sig = (n_sig/n)*100)
+all_sum %>% 
+  filter(analysis=="main" & tested == "size-corrected age-by-sex")
 
 ggplot(LR.df_tot) +
   geom_histogram(aes(x=sig_resi, fill=pheno_cat), position='identity', alpha=0.6) +
@@ -392,9 +418,9 @@ ggplot(LR.df_tot) +
 ```{r}
 #removing ventricles for visualization:
 LR.df_tot_novent <- LR.df_tot %>%
-  filter(!(pheno %in% vent_list))
-range(LR.df_tot_novent$resi)
-
+  filter(!(pheno %in% c(vent_list, not_plotted$pheno)))
+range(LR.df_tot_novent$resi, na.rm=T)
+stopifnot(max(LR.df_tot_novent$resi, na.rm=T) < .1)
 full_plt_tot <- plot_cv_brain(df = LR.df_tot_novent, 
                           fill_var = resi, 
                           fill_name = "S", 
@@ -428,8 +454,9 @@ Sensitivity analyses with inverse weighting by euler
 LR.df_w_novent <- LR.df_plot %>%
   dplyr::filter(total==TRUE & effect=="sex_age") %>%
   filter_sensitivity(keep="weighted") %>%
-  filter(!(pheno %in% vent_list))
+  filter(!(pheno %in% c(vent_list, not_plotted$pheno)))
 range(LR.df_w_novent$resi)
+stopifnot(LR.df_w_novent$resi < .1)
 full_plt_uncor <- plot_cv_brain(df = LR.df_w_novent, 
                           fill_var = resi, 
                           fill_name = "S", 
@@ -454,8 +481,9 @@ Sensitivity analyses in CT, removing subjects < 2 years
 LR.df_w_novent <- LR.df_plot %>%
   dplyr::filter(total==TRUE & effect=="sex_age") %>%
   filter_sensitivity(keep="age2plus") %>%
-  filter(!(pheno %in% vent_list))
+  filter(!(pheno %in% c(vent_list, not_plotted$pheno)))
 range(LR.df_w_novent$resi)
+stopifnot(LR.df_w_novent$resi < .1)
 full_plt_uncor <- plot_cv_brain(df = LR.df_w_novent, 
                           fill_var = resi, 
                           fill_name = "S", 
@@ -480,8 +508,9 @@ ggsave("figs/supplement/resi_tbv_age2plus.png", full_plt_uncor, dpi=600, height=
 LR.df_w_novent <- LR.df_plot %>%
   dplyr::filter(total==TRUE & effect=="sex_age") %>%
   filter_sensitivity(keep="runnerup") %>%
-  filter(!(pheno %in% vent_list))
+  filter(!(pheno %in% c(vent_list, not_plotted$pheno)))
 range(LR.df_w_novent$resi)
+stopifnot(LR.df_w_novent$resi < .1)
 full_plt_uncor <- plot_cv_brain(df = LR.df_w_novent,
                           fill_var = resi,
                           fill_name = "S",
@@ -505,19 +534,27 @@ LR.df_tot_sex <- LR.df_plot %>%
   dplyr::filter(total==TRUE & effect=="sex_all") %>%
   filter_sensitivity()
 
+all_sum %>% 
+  filter(analysis=="main" & tested == "size-corrected sex effect")
+
 table(LR.df_tot_sex$sig_fdr, LR.df_tot_sex$cv_sample)
 
 ggplot(LR.df_tot_sex) +
   geom_boxplot(aes(y=sig_resi, fill=pheno_cat)) +
   facet_wrap(~cv_sample)
+
+#NS regions
+LR.df_tot_sex %>% 
+  filter(sig_fdr==FALSE) %>%
+  select(cv_sample, pheno)
 ```
 
 ```{r}
 #removing ventricles for visualization:
 LR.df_tot_sex_novent <- LR.df_tot_sex %>%
-  filter(!(pheno %in% vent_list))
+  filter(!(pheno %in% c(vent_list, not_plotted$pheno)))
 range(LR.df_tot_sex_novent$resi)
-
+stopifnot(max(LR.df_tot_sex_novent$resi) < .2)
 full_plt_tot_sex <- plot_cv_brain(df = LR.df_tot_sex_novent, 
                           fill_var = resi, 
                           fill_name = "S", 
@@ -574,8 +611,9 @@ Sensitivity analyses with inverse weighting by euler
 LR.df_w_novent <- LR.df_plot %>%
   dplyr::filter(total==TRUE & effect=="sex_all") %>%
   filter_sensitivity(keep="weighted") %>%
-  filter(!(pheno %in% vent_list))
+  filter(!(pheno %in% c(vent_list, not_plotted$pheno)))
 range(LR.df_w_novent$resi)
+stopifnot(max(LR.df_w_novent$resi) < .2)
 full_plt_uncor <- plot_cv_brain(df = LR.df_w_novent, 
                           fill_var = resi, 
                           fill_name = "S", 
@@ -599,8 +637,9 @@ ggsave("figs/supplement/resi_tbv_allsex_weight.png", full_plt_uncor, dpi=600, he
 LR.df_w_novent <- LR.df_plot %>%
   dplyr::filter(total==TRUE & effect=="sex_all") %>%
   filter_sensitivity(keep="age2plus") %>%
-  filter(!(pheno %in% vent_list))
+  filter(!(pheno %in% c(vent_list, not_plotted$pheno)))
 range(LR.df_w_novent$resi)
+stopifnot(max(LR.df_w_novent$resi) < .2)
 full_plt_uncor <- plot_cv_brain(df = LR.df_w_novent, 
                           fill_var = resi, 
                           fill_name = "S", 
@@ -624,8 +663,9 @@ ggsave("figs/supplement/resi_tbv_allsex_age2plus.png", full_plt_uncor, dpi=600, 
 LR.df_w_novent <- LR.df_plot %>%
   dplyr::filter(total==TRUE & effect=="sex_all") %>%
   filter_sensitivity(keep="runnerup") %>%
-  filter(!(pheno %in% vent_list))
+  filter(!(pheno %in% c(vent_list, not_plotted$pheno)))
 range(LR.df_w_novent$resi)
+stopifnot(max(LR.df_w_novent$resi) < .2)
 full_plt_uncor <- plot_cv_brain(df = LR.df_w_novent,
                           fill_var = resi,
                           fill_name = "S",
@@ -647,7 +687,8 @@ save out csv with all significance tests
 
 ```{r}
 LR_table <- LR.df_plot %>%
-  select(total, effect, weighted, age2plus, runnerup, pheno_cat, pheno, cv_sample, chi, df, p_val, fsq, resi, p.val_fdr, sig_fdr) %>%
+  select(total, effect, weighted, age2plus, runnerup, pheno_cat, pheno, cv_sample, chi, df, p_val, fsq, resi, pseudo_r2, p.val_fdr, sig_fdr,
+         all_of(demo_cols)) %>% #age (days, incl. 280d gestation) & sex of the data each test model was fit on
   rename(total_size_covar = total,
          effect_tested = effect,
          surfhole_weighted = weighted,
@@ -658,4 +699,166 @@ LR_table <- LR.df_plot %>%
   mutate(effect_tested = ifelse(effect_tested=="sex_age", "age-varying sex component", "any sex effect"))
 
 fwrite(LR_table, "figs/supplement/significance_test_results.csv")
+```
+
+##Centile CDF Plots
+
+```{r}
+paths <- Sys.glob(file.path(test_path, "cent_csvs/*_centiles.csv"))
+paths <- paths[!stringr::str_detect(paths, "weight|age2plus")]
+
+# Read all matching CSVs
+output_fread <- lapply(paths, fread)
+length(output_fread)
+names(output_fread) <- paths
+#stringr::str_extract(paths, "(?<=cv_sample_)[A-Za-z]+(?=_test)")
+
+length(output_fread)
+
+centile_df <- bind_rows(output_fread, .id="file") %>%
+  mutate(cv_sample = stringr::str_extract(file, "(?<=cv_sample_)[A-Za-z]+(?=_test)"),
+         pheno = stringr::str_remove(basename(file), "_(mu|none|both|all|fs|total).*$"),
+         total = stringr::str_extract(file, "(?<=total)(TRUE|FALSE)"),
+         weighted  = stringr::str_detect(file, "weight"),
+         age2plus = stringr::str_detect(file, "age2plus"),
+         runnerup = stringr::str_detect(file, "runnerup")) %>%
+  dplyr::select(!file)
+
+stopifnot(all_of(unique(centile_df$pheno) %in% pheno_list))
+```
+
+save table
+
+```{r}
+centile_df_table <- centile_df %>%
+  mutate(age_grp = fct_relevel(age_grp, "3 and younger", 
+                               "3 - 10",
+                               "10 - 20",
+                               "20 - 40",
+                               "40 - 60",
+                               "60 - 80" ,
+                               "80 and older")) %>%
+  group_by(total, model, weighted, age2plus, runnerup, cv_sample, pheno) %>%
+  dplyr::arrange(age_grp, .by_group = T) %>%
+  select(total, model, weighted, age2plus, runnerup, pheno, cv_sample, sex, age_grp, ends_with("%")) %>%
+  rename(total_size_covar = total,
+         surfhole_weighted = weighted,
+         age_range_years = age_grp,
+         idp = pheno) %>%
+  mutate(model = case_when(
+    model=="full" ~ "full (age-varying sex effect)",
+    model == "null" ~ "null (sex intercept)",
+    TRUE ~ model))
+
+fwrite(centile_df_table, "figs/supplement/centile_coverage.csv")
+```
+
+plot
+
+```{r}
+centile_df_plt <- centile_df %>%
+  tidyr::pivot_longer(cols = ends_with("%"), 
+  names_to = "fitted", values_to = "empirical") %>%
+  mutate(fitted = as.numeric(sub("%", "", fitted, fixed = TRUE)),
+         empirical = empirical*100,
+         age_grp = fct_relevel(age_grp, "3 and younger", 
+                               "3 - 10",
+                               "10 - 20",
+                               "20 - 40",
+                               "40 - 60",
+                               "60 - 80" ,
+                               "80 and older"))
+
+cent_boxplot_main <- centile_df_plt %>% 
+  filter(model == "full" | model == "null") %>%
+  dplyr::filter(total == FALSE) %>%
+  filter_sensitivity() %>%
+  ggplot(aes(x = factor(fitted), y = empirical - fitted, color = model)) +
+  geom_hline(yintercept = 0, color = "gray") +
+  geom_boxplot(outlier.size = 0.4) +
+  scale_color_manual(labels = c("full" = "Sex-Moderated", "null" = "Sex-Intercept Only"),
+                        values = c("full" = "#2f944c",
+                                   "null" = "#962f78")) +
+  scale_x_discrete(labels = function(x) paste0(x, "%")) +
+  ggh4x::facet_nested(
+    cv_sample + sex ~ age_grp,
+    nest_line = element_line(linetype = 1)
+  ) +
+  theme_bw() +
+  theme(legend.title = element_blank(), legend.position = "bottom",
+        axis.text.x = element_text(angle = 45, vjust = 1, hjust = 1, size = 7))+
+  labs(x="Fitted Centile", y="Empirical - Fitted Centile")
+ggsave("figs/supplement/cent_cdf_uncorrected.png", cent_boxplot_main, dpi=600, height=7, width=9, bg = "white")
+cent_boxplot_main
+
+centile_df_plt %>% 
+  filter(model == "full" | model == "null") %>%
+  dplyr::filter(total == TRUE) %>%
+  filter_sensitivity() %>%
+  ggplot(aes(x = factor(fitted), y = empirical - fitted, color = model)) +
+  geom_hline(yintercept = 0, color = "gray") +
+  geom_boxplot(outlier.size = 0.4) +
+  scale_color_manual(labels = c("full" = "Sex-Moderated", "null" = "Sex-Intercept Only"),
+                        values = c("full" = "#2f944c",
+                                   "null" = "#962f78"))+
+  ggh4x::facet_nested(
+    cv_sample + sex ~ age_grp,
+    nest_line = element_line(linetype = 1)
+  ) +
+  theme_bw() +
+  labs(x="Fitted Centile", y="Empirical - Fitted Centile")
+```
+compare with sex-stratified models
+
+```{r}
+cent_boxplot_strat <- centile_df_plt %>%
+  filter(pheno %in% global_list) %>%
+  filter(model %in% c("full", "male_stratified", "female_stratified")) %>%
+  filter(total==FALSE) %>%
+  filter_sensitivity() %>%
+  ggplot(aes(x = factor(fitted), y = empirical - fitted, color = model)) +
+  geom_hline(yintercept = 0, color = "gray") +
+  geom_boxplot(outlier.size = 0.4) +
+  scale_color_manual(labels = c("full" = "Sex-Moderated", 
+                                "female_stratified" = "Sex-Stratified (Female Only)",
+                                "male_stratified" = "Sex-Stratified (Male Only)"),
+                        values = c("full" = "#2f944c",
+                                   "female_stratified" = "#c05f0d",
+                                   "male_stratified" = "#38688D")) +
+  scale_x_discrete(labels = function(x) paste0(x, "%")) +
+  ggh4x::facet_nested(
+    cv_sample + sex ~ age_grp,
+    nest_line = element_line(linetype = 1)
+  ) +
+  theme_bw() +
+  theme(legend.title = element_blank(), legend.position = "bottom",
+        axis.text.x = element_text(angle = 45, vjust = 1, hjust = 1, size = 7))+
+  labs(x="Fitted Centile", y="Empirical - Fitted Centile")
+ggsave("figs/supplement/cent_cdf_stratified_uncorrected.png", cent_boxplot_strat, dpi=600, height=7, width=9, bg = "white")
+
+cent_boxplot_strat2 <- centile_df_plt %>%
+  filter(pheno %in% global_list) %>%
+  filter(model %in% c("full", "male_stratified", "female_stratified")) %>%
+  filter(total==TRUE) %>%
+  filter_sensitivity() %>%
+  ggplot(aes(x = factor(fitted), y = empirical - fitted, color = model)) +
+  geom_hline(yintercept = 0, color = "gray") +
+  geom_boxplot(outlier.size = 0.4) +
+  scale_color_manual(labels = c("full" = "Sex-Moderated", 
+                                "female_stratified" = "Sex-Stratified (Female Only)",
+                                "male_stratified" = "Sex-Stratified (Male Only)"),
+                        values = c("full" = "#2f944c",
+                                   "female_stratified" = "#c05f0d",
+                                   "male_stratified" = "#38688D")) +
+  scale_x_discrete(labels = function(x) paste0(x, "%")) +
+  ggh4x::facet_nested(
+    cv_sample + sex ~ age_grp,
+    nest_line = element_line(linetype = 1)
+  ) +
+  theme_bw() +
+  theme(legend.title = element_blank(), legend.position = "bottom",
+        axis.text.x = element_text(angle = 45, vjust = 1, hjust = 1, size = 7))+
+  labs(x="Fitted Centile", y="Empirical - Fitted Centile")
+ggsave("figs/supplement/cent_cdf_stratified_tbv.png", cent_boxplot_strat2, dpi=600, height=7, width=9, bg = "white")
+
 ```

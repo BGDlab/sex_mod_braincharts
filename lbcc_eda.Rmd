@@ -4,7 +4,7 @@ Script for cleaning and preparing LBCC data.
 
 
 ```{r}
-setwd("/mnt/isilon/bgdlab_processing/Margaret/sex_mod_revision")
+setwd("/mnt/isilon/bgdlab_processing/Margaret/sex_mod_pvc")
 ```
 
 ```{r, warning=FALSE}}
@@ -13,7 +13,7 @@ if(!require('pacman')) {
   install.packages('pacman')
 }
 pacman::p_load(data.table, ggplot2, tidyverse, stats, skimr, naniar, rlang, parallel, ggrepel, ggpubr, stringr, pwr, gt, svglite)
-#devtools::install_github("BGDlab/gamlssTools", force = TRUE) 
+devtools::install_github("BGDlab/gamlssTools@dev", force = TRUE) 
 library(gamlssTools)
 #remotes::install_github('njudd/ggrain')
 library(ggrain)
@@ -32,6 +32,7 @@ length(unique(df$src_subject_id))
 names(df)[grepl("index", names(df), ignore.case=T)]
 
 length(unique(df$INDEX.ID))
+length(unique(df$study))
 sum(is.na(df$INDEX.ID))
 
 
@@ -148,17 +149,6 @@ slip_rename %>%
 very few subjects pass
 
 rename cols as needed:
-
-[1] "SUBC.Left.Lateral.Ventricle"        "SUBC.Left.Cerebellum.White.Matter"  "SUBC.Left.Cerebellum.Cortex"       
- [4] "SUBC.Left.Thalamus.Proper"          "SUBC.Left.Caudate"                  "SUBC.Left.Putamen"                 
- [7] "SUBC.Left.Pallidum"                 "SUBC.3rd.Ventricle"                 "SUBC.4th.Ventricle"                
-[10] "SUBC.Brain.Stem"                    "SUBC.Left.Hippocampus"              "SUBC.Left.Amygdala"                
-[13] "SUBC.Left.Accumbens.area"           "SUBC.Left.VentralDC"                "SUBC.Right.Cerebellum.White.Matter"
-[16] "SUBC.Right.Cerebellum.Cortex"       "SUBC.Right.Thalamus.Proper"         "SUBC.Right.Caudate"                
-[19] "SUBC.Right.Putamen"                 "SUBC.Right.Pallidum"                "SUBC.Right.Hippocampus"            
-[22] "SUBC.Right.Amygdala"                "SUBC.Right.Accumbens.area"          "SUBC.Right.VentralDC"              
-[25] "SUBC.Right.Lateral.Ventricle"       "SUBC.CC_Posterior"                  "SUBC.CC_Mid_Posterior"             
-[28] "SUBC.CC_Central"                    "SUBC.CC_Mid_Anterior"               "SUBC.CC_Anterior"                  
 
 ```{r}
 slip_rename2 <- slip_rename %>%
@@ -307,7 +297,7 @@ n_unique(df_with_slip$study)
 df_filt <- df_with_slip %>%
   dplyr::filter(sex != "intersex" & sex != "Unknown") %>%
   mutate(sexMale = ifelse(sex=="male" | sex == "Male", 1, 0),
-         sexEffect = ifelse(sex=="male"|sex=="Male", 1, -1),
+         sexEffect = ifelse(sex=="male" | sex == "Male", 1, -1),
          logAge_days = log(age_days, base=10)) %>%
   mutate(logAge_days = ifelse(is.infinite(logAge_days),0.001, logAge_days)) %>% #make sure no inf values
   mutate(sexMale_x_logAge = sexMale * logAge_days, #add log-scaled ages
@@ -325,7 +315,7 @@ nrow(df_filt) -  nrow(df_with_slip)
 keep only columns we need (phenotypes to model, covariates)
 
 ```{r}
-covar_list <- c("INDEX.ID", "session", "run", "dx", "study", "sexMale", "sexMale_x_age",
+covar_list <- c("INDEX.ID", "session", "run", "dx", "study", "sexMale", "sexEffect",
                 "fs_version", "fs_version_SA", "fs_version_CT", "fs_version_GM",
                 "age_days", "logAge_days", "sexMale_x_logAge", "site", "country", "study_site", 
                 "QC.SS", "QC.RCA", "SurfaceHoles", "sexEffect",  
@@ -519,7 +509,10 @@ x_min <- min(df_clean3$logAge_days)
 x_max <- max(df_clean3$logAge_days)
 x_range <- seq(x_min, x_max, length.out = 10000)
 
-df_sim <- sim_data(df_clean3, "logAge_days", factor_var="sexMale", special_term = "sexMale_x_logAge = sexMale * logAge_days", x_range=x_range)
+#sexEffect (-1 F / +1 M) must follow sexMale in each sex's grid; without the special term sim_data() holds it at one value
+SEX_SPECIAL_TERM <- "sexEffect = 2 * sexMale - 1" #same as SEX_SPECIAL_TERM in code/gamlss_fit_funs.R
+df_sim <- sim_data(df_clean3, "logAge_days", factor_var="sexMale", special_term = SEX_SPECIAL_TERM, x_range=x_range)
+stopifnot(all(vapply(df_sim, function(s) all(s$sexEffect == 2 * s$sexMale - 1), logical(1))))
 saveRDS(df_sim, "./data/v3_full_sim.rds")
 ```
 
@@ -554,7 +547,9 @@ ggplot(samp_A) +
   geom_histogram(aes(x=age_days, fill=sex))
 ggplot(samp_B) +
   geom_histogram(aes(x=age_days, fill=sex))
-
+#confirm correct sites
+stopifnot(setequal(unique(samp_A$study_site), valid_sites))
+stopifnot(setequal(unique(samp_B$study_site), valid_sites))
 
 #if rerunning demographics
 # samp_A <- fread("./data/cv_sample_A.csv")
@@ -562,7 +557,12 @@ ggplot(samp_B) +
 samp_A$sample <- "A"
 samp_B$sample <- "B"
 full_df <- rbind(samp_A, samp_B)
+```
 
+demo plot options
+
+```{r}
+#density on count scale
 samp_plt <- full_df %>%
   mutate(Sex = ifelse(sexMale==1, "Male", "Female"),
          age_yrs = (age_days-280)/365.25) %>%
@@ -574,9 +574,47 @@ samp_plt <- full_df %>%
   coord_flip()
 ggsave("figs/supplement/cv_samples.png", samp_plt, width=7, height=4)
 
-#confirm correct sites
-stopifnot(setequal(unique(samp_A$study_site), valid_sites))
-stopifnot(setequal(unique(samp_B$study_site), valid_sites))
+samp_plt_hist <- full_df %>%
+  mutate(Sex = ifelse(sexMale==1, "Male", "Female"),
+         age_yrs = (age_days-280)/365.25,
+         sample = paste("Split-Half", sample)) %>%
+  ggplot(aes(x = age_yrs, fill = Sex, color = Sex)) +
+  geom_histogram(binwidth = 1, alpha = 0.3, position = "identity") +
+  scale_color_manual(values=c('Female' = "#c05f0d", 'Male' = "#38688D")) +
+  scale_fill_manual(values=c('Female' = "#c05f0d", 'Male' = "#38688D")) +
+  facet_grid(rows = vars(sample)) +
+  theme_linedraw() +
+  labs(x = "Age (years)", y = "Participants", fill = "Sex", color = "Sex")
+ggsave("figs/supplement/cv_samples_hist.png", samp_plt_hist, width=7, height=4)
+
+#log scale
+age_breaks_yrs <- c(0, 1, 2, 5, 10, 20, 50, 100)
+
+samp_plt_hist <- full_df %>%
+  mutate(Sex = ifelse(sexMale==1, "Male", "Female"),
+         sample = paste("Split-Half", sample)) %>%
+  ggplot(aes(x = age_yrs, fill = Sex, color = Sex)) +
+  geom_histogram(binwidth = 1, alpha = 0.3, position = "identity") +
+  scale_color_manual(values=c('Female' = "#c05f0d", 'Male' = "#38688D")) +
+  scale_fill_manual(values=c('Female' = "#c05f0d", 'Male' = "#38688D")) +
+  facet_grid(rows = vars(sample)) +
+  theme_linedraw() +
+  labs(x = "Age (years)", y = "Participants", fill = "Sex", color = "Sex")
+ggsave("figs/supplement/cv_samples_hist.png", samp_plt_hist, width=7, height=4)
+
+
+samp_plt_log <- samp_plt_log <- full_df %>%
+  mutate(Sex = ifelse(sexMale==1, "Male", "Female")) %>%
+  ggplot(aes(x=sample, y=age_days, color=Sex))+
+  geom_rain(alpha=.4) +
+  scale_color_manual(values=c('Female' = "#c05f0d", 'Male' = "#38688D"))+
+  scale_y_log10(breaks = age_breaks_yrs * 365.25 + 280,
+                labels = c("Birth", age_breaks_yrs[-1])) +
+  theme_linedraw() +
+  labs(color = "Sex", y="Age (years, log scale)", x="Split-Half") +
+  coord_flip()
+ggsave("figs/supplement/cv_samples.png", samp_plt, width=7, height=4)
+
 ```
 pretty good distributions of ages and Euler within sex, no significant differences between samples 
 
