@@ -318,7 +318,7 @@ keep only columns we need (phenotypes to model, covariates)
 covar_list <- c("INDEX.ID", "session", "run", "dx", "study", "sexMale", "sexEffect",
                 "fs_version", "fs_version_SA", "fs_version_CT", "fs_version_GM",
                 "age_days", "logAge_days", "sexMale_x_logAge", "site", "country", "study_site", 
-                "QC.SS", "QC.RCA", "SurfaceHoles", 
+                "QC.SS", "QC.RCA", "SurfaceHoles", "sexEffect",  
                 "eTIV", "TBV", "mean.CT", "total.SA")
 
 df_select <- df_filt %>%
@@ -443,7 +443,6 @@ df_clean3 <- df_clean2 %>%
   ))
 nrow(df_clean2) - nrow(df_clean3)
 ```
-
 
 visualize IDPs for consistency 
 

@@ -512,7 +512,6 @@ test_prop_above <- function(df, split = NULL, phen = NULL, y_col = "centile_M_mi
 test_prop_above(sexdiffs_tbv)
 test_prop_above(sexdiffs_tbv)
 test_prop_above(sexdiffs_tbv)
-
 test_prop_above(sexdiffs_tbv, y_col = "log_M_div_F")
 test_prop_above(sexdiffs_tbv, y_col = "log_M_div_F")
 test_prop_above(sexdiffs_tbv, y_col = "log_M_div_F")
@@ -1555,7 +1554,7 @@ filter(age2plus==FALSE) %>%
 ```
 
 
-Plot group outputs for each value of weighted==T/F
+Plot group outputs
 
 ```{r}
 for (w in c("main", "weighted", "runnerup")) {
@@ -1800,19 +1799,6 @@ prep dfs
 #add age-by-sex significance info
 LR.df_tot.u <- inner_join(LR.df_sigagesex, sexdiffs_tbv_all) %>%
   filter(sig_fdr==TRUE & total==TRUE & age2plus==FALSE)
-# 
-# LR.df_tot.uA <- LR.df_tot.u %>%
-#   filter(cv_sample=="A" & weighted==FALSE)
-# 
-# LR.df_tot.uB <- LR.df_tot.u %>%
-#   filter(cv_sample=="B" & weighted==FALSE)
-# 
-# #also save out weighted for sensitivity analyses
-# LR.df_tot.uA_w <- LR.df_tot.u %>%
-#   filter(cv_sample=="A" & weighted==TRUE)
-# 
-# LR.df_tot.uB_w <- LR.df_tot.u %>%
-#   filter(cv_sample=="B" & weighted==TRUE)
 ```
 
 cluster and plot - wrapping for simplicity

@@ -7,6 +7,7 @@ library(tools)
 #root_dirs <- Sys.glob("/mnt/isilon/bgdlab_processing/Margaret/sex_mod_pvc/figs/")
 root_dirs <- Sys.glob("/mnt/isilon/bgdlab_processing/Margaret/sex_mod_pvc/cv_sample_?_test/*/*/")
 
+
 args <- commandArgs(trailingOnly=TRUE)
 fname <- as.character(args[1])
 pattern <- if (length(args) >= 2) args[2] else ".*\\.png$"  # Optional pattern filter
