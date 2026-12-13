@@ -15,6 +15,8 @@ setwd("/mnt/isilon/bgdlab_processing/Margaret/sex_mod_pvc")
 ```{r, warning=FALSE}
 source("code/review_setup.R")
 source("code/boot_funs.R")
+source("code/fig_specs.R")
+library(patchwork)
 ```
 
 plotting helper fun
@@ -258,11 +260,11 @@ cent_plt_pct_mean <- glob_mean %>%
   ggplot() +
   geom_hline(yintercept = 0, linetype='dashed', color='grey20') +
   geom_ribbon(aes(ymin = sim_lower, ymax = sim_upper, x=age_days, fill=pheno), color=NA, alpha = 0.12) + 
-  geom_line(aes(x=age_days, y=centile_M_minus_F_agez, group=pheno, color=pheno), linewidth=1.5) +
+  geom_line(aes(x=age_days, y=centile_M_minus_F_agez, group=pheno, color=pheno), linewidth=1.2) +
   geom_point(
     data = glob_mean_sums_long,
     aes(x = age, y = value, color = pheno, shape = metric),
-    size = 4
+    size = 7 / .pt          # ~7 pt symbols (spec: 6-8 pt); was 4 (~11 pt)
   ) +
   scale_shape_manual(
     values = c(
@@ -285,11 +287,16 @@ cent_plt_pct_mean <- glob_mean %>%
     labels = pheno_labels,
     name = "Phenotype"
   ) +
-  theme_minimal() +
+  theme_minimal(base_size = TXT_PT, base_family = FIG_FONT) +
+    theme(plot.title = element_blank(),
+          legend.key.size = unit(0.15, "in"),
+          legend.box.spacing = unit(2, "pt"),
+          legend.position = "left") +
+    fig_grid +
   reformat_x(glob_mean$age_days) +
   labs(y="% Maximum Sex-Difference")
 saveRDS(cent_plt_pct_mean, "figs/ggobjs/glob_trajectories.rds")
-ggsave("figs/glob_trajectories.png", cent_plt_pct_mean, dpi=600, width=11, height=5)
+ggsave("figs/glob_trajectories.png", cent_plt_pct_mean, dpi=1200, width=7.25, height=4)
 
 glob_mean_sums_long %>%
   filter(pheno=="sGMV" & (metric == "max_M" | metric == "max_F")) %>%
@@ -517,4 +524,97 @@ wmv_pres <- glob_mean %>%
   reformat_x(glob_mean$age_days) +
   labs(y="% Maximum Sex-Difference")
 ggsave("figs/pres/wmv_traj.png", wmv_pres, dpi=600, width=11, height=6)
+```
+
+## Training Model BIC distributions
+```{r}
+bic_paths <- Sys.glob(file.path("./cv_sample_?_train/global_vols_totalFALSE*/model_sums/*summary.csv"))
+bic_read <- lapply(bic_paths, fread)
+names(bic_read) <- bic_paths
+
+bic <- bic_read %>%
+  bind_rows( .id="file") %>%
+  mutate(cv_sample = stringr::str_extract(file, "(?<=cv_sample_)[A-Za-z]+(?=_train)")) %>%
+  group_by(cv_sample, pheno) %>%
+  mutate(bic_offset = BIC - min(BIC))
+
+bic_hist <- ggplot(bic) +
+  geom_histogram(aes(x=bic_offset, fill=pheno)) +
+  facet_grid(cv_sample ~ pheno, scales="free") +
+  theme_linedraw(base_size=9) +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1),
+        legend.position = "none") +
+  labs(x="Offset from Best-Fit BIC")
+ggsave("figs/supplement/bic_histogram.png", bic_hist, width=5, height=4)
+```
+
+## Sex-stratified comparisons
+
+```{r}
+# library(dplyr)
+# library(ggplot2)
+# library(stringr)
+
+#centile lines from the comparison fans saved by fit_cv_mods_stratified.R. The container's ggplot2 3.5
+#objects can't be drawn by ggplot2 4, but the data in their layers still read fine
+comp_paths <- Sys.glob(file.path("./cv_sample_?_test/global_vols_totalFALSE*/centile_plots/*_test_[mf]_comp.rds"))
+
+model_cols <- c("Sex-Moderated" = "blue", "Sex-Stratified" = "red")  #compare_centile_fans' default model_colors
+pheno_order <- c("sGMV", "GMV", "WMV", "CSF", "CBV", "mean.CT", "total.SA", "TBV")
+col_order <- paste0("Split ", rep(c("A", "B"), each = 2), ": ", c("Female", "Male"))
+
+#each centile layer has columns sexMale, logAge_days, id.vars (cent_0.05/0.5/0.95), values;
+#its fixed colour says which model it belongs to (the all-NA legend layer has no id.vars)
+read_fan_lines <- function(f) {
+  layers <- Filter(function(l) is.data.frame(l$data) && "id.vars" %in% names(l$data),
+                   unclass(readRDS(f))$layers)
+  bind_rows(lapply(layers, function(l)
+    mutate(l$data, model = names(model_cols)[match(l$aes_params$colour, model_cols)])))
+}
+
+strat_lines <- tibble(file = comp_paths) %>%
+  mutate(cv_sample = str_extract(file, "(?<=cv_sample_)[AB](?=_test)"),
+         pheno = str_remove(basename(file), "_(mu|none|both|all|fs|total).*$"),
+         sex = ifelse(str_extract(basename(file), "(?<=_test_)[mf](?=_comp\\.rds$)") == "m", "Male", "Female"),
+         lines = lapply(file, read_fan_lines)) %>%
+  tidyr::unnest(lines) %>%
+  mutate(col = factor(paste0("Split ", cv_sample, ": ", sex), levels = col_order),
+         pheno = factor(pheno, levels = union(intersect(pheno_order, pheno), sort(unique(pheno)))),
+         centile = ifelse(id.vars == "cent_0.5", "50th", "5th & 95th"))
+
+fig_strat <- ggplot(strat_lines, aes(x = logAge_days, y = values, colour = model, linewidth = centile,
+                                     group = interaction(model, id.vars))) +
+  geom_line(alpha = 0.7) +
+  facet_grid(pheno ~ col, scales = "free_y", drop = FALSE) +  #drop = FALSE keeps all 4 columns
+  scale_colour_manual(values = model_cols, name = NULL) +
+  scale_linewidth_manual(values = c("50th" = 0.6, "5th & 95th" = 0.25), name = "Centile") +
+  scale_y_continuous(n.breaks = 3, labels = scales::label_number(scale_cut = scales::cut_short_scale())) +
+  format_x_axis("log_lifespan_fetal", strat_lines$logAge_days) +
+  labs(x = "Age (years)", y = NULL) +
+  theme_fig() +
+  theme(legend.position = "bottom",
+        strip.text.y = element_text(angle = 0, hjust = 0),
+        panel.spacing.y = unit(4, "pt"),
+        legend.text = element_text(margin = margin(l = 2, r = 8)),
+        legend.spacing.x = unit(16, "pt")) +
+  guides(colour = guide_legend(order = 1, override.aes = list(alpha = 1, linewidth = 0.6)),
+         linewidth = guide_legend(override.aes = list(colour = "black")))
+
+#facet_grid draws an empty panel (gridlines, no lines) for a pheno x split x sex with no fan:
+#blank those so the slot is empty space
+blank_empty_panels <- function(p, d, rows = "pheno", cols = "col") {
+  g <- ggplotGrob(p)
+  has <- table(d[[rows]], d[[cols]]) > 0  #rows/cols in facet order
+  panels <- which(grepl("^panel", g$layout$name))
+  r <- match(g$layout$t[panels], sort(unique(g$layout$t[panels])))
+  c <- match(g$layout$l[panels], sort(unique(g$layout$l[panels])))
+  for (k in which(!has[cbind(r, c)])) g$grobs[[panels[k]]] <- zeroGrob()
+  cowplot::ggdraw(g)  #back to a ggplot, so save_fig()/pg() take it
+}
+fig_strat <- blank_empty_panels(fig_strat, strat_lines)
+
+fig_strat
+
+save_fig(paste0("supp_strat_comp_totalFALSE"), fig_strat, height = 7.8, dir = "figs/supplement", tiff = FALSE)
+
 ```
