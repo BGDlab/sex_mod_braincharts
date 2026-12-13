@@ -42,11 +42,6 @@ subset_start_fv <- function(mod, idx) {
   return(mod)
 }
 
-read_split <- function(pheno_dir, split) {
-  files <- list.files(pheno_dir, pattern = "_uniform_sexdiffs\\.csv$", full.names = TRUE)
-  rbindlist(lapply(files, fread, select = c("boot_id", "logAge_days", curve_cols)))[, cv_sample := split]
-}
-
 #simultaneous band on one set of curves (one row per boot_id x age_days)
 sim_band <- function(curves) {
   #redefine as dataframe
@@ -62,6 +57,8 @@ sim_band <- function(curves) {
 #every deriv_ column to change per day of raw age by the chain rule, dx/dage = dx/dlogAge * dlogAge/dage, so peak
 #change milestones reflect the largest absolute change on a linear age scale. dlogAge/dage comes from the same pair of
 #adjacent rows as each derivative, so the product is exactly diff(x)/diff(age_days).
+#Applied when curves are read (boot_traj_cis.R for bootstraps, review_trajectories.Rmd for test models), so the saved
+#sexdiffs csvs all stay on the log-age scale and existing bootstraps don't need refitting.
 #  df: ONE curve (one pheno x split [x boot]) in the row order the derivatives were taken in (ascending age)
 deriv_log_to_linear <- function(df, log_age = "logAge_days") {
   l <- df[[log_age]]

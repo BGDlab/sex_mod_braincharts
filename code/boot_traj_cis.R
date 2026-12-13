@@ -38,7 +38,15 @@ read_split <- function(pheno_dir, split) {
     message("no finished bootstraps for ", basename(pheno_dir), " in split ", split)
     return(NULL)
   }
-  rbindlist(lapply(files, fread, select = c("boot_id", "logAge_days", curve_cols)))[, cv_sample := split]
+  rbindlist(lapply(files, read_boot_curve))[, cv_sample := split]
+}
+
+#one bootstrap's sexdiffs csv = one curve. fit_boot_mods.R saves derivatives w.r.t. log10 age; convert them to change
+#per day of raw age here, per file (before stacking), so max-change milestones reflect a linear age scale
+read_boot_curve <- function(f) {
+  d <- fread(f, select = c("boot_id", "logAge_days", curve_cols))
+  stopifnot(uniqueN(d$boot_id) == 1, !is.unsorted(d$logAge_days)) #derivs were taken over adjacent rows of one curve
+  as.data.table(deriv_log_to_linear(d))
 }
 
 #simultaneous band on one set of curves (one row per boot_id x age_days)
