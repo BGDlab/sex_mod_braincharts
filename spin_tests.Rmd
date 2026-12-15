@@ -371,6 +371,17 @@ forest_cols <- function(which_map) {
     "ρ with RESI (case age)"        = rho)
 }
 
+# x breaks: ask for more until at least 3 land inside the panel (n.breaks = 4 alone can leave
+# only 0 when the nice steps, e.g. +/-0.5, fall just outside a column's range)
+spin_x_breaks <- function(lims) {
+  for (n in 4:8) {
+    b <- scales::extended_breaks(n = n)(lims)
+    b <- b[b >= lims[1] & b <= lims[2]]
+    if (length(b) >= 3) return(b)
+  }
+  b
+}
+
 # One forest panel: the tests of one map at one timing ("lifespan" or "case age")
 plot_spin_forest_tests <- function(df, which_map, which_timing, y_axis = TRUE, row_strips = TRUE) {
   cols <- forest_cols(which_map)
@@ -389,19 +400,20 @@ plot_spin_forest_tests <- function(df, which_map, which_timing, y_axis = TRUE, r
     geom_vline(data = ref, aes(xintercept = ref), colour = "gray60", linewidth = LINE_MIN) +
     geom_linerange(aes(xmin = null_lo, xmax = null_hi), position = dodge,
                    colour = "gray82", linewidth = 1.8, na.rm = TRUE) +
+    # show.legend = TRUE: draw keys for every level, even ones with no points (e.g. no FDR hits)
     geom_point(aes(x = obs, shape = cv_sample, fill = sig), position = dodge, size = 1.3,
-               stroke = 0.4, na.rm = TRUE) +
+               stroke = 0.4, na.rm = TRUE, show.legend = TRUE) +
     geom_point(data = untested, aes(x = ref), shape = 4, position = dodge, size = 0.9,
                stroke = 0.4, colour = "gray45") +
     facet_grid(rows = vars(pheno_cat), cols = vars(col), scales = "free_x",
                labeller = labeller(pheno_cat = spin_cat_labels)) +
     scale_y_discrete(limits = rev) +
-    scale_x_continuous(n.breaks = 4, labels = \(x) sub("-", "−", format(x, drop0trailing = TRUE))) +
+    scale_x_continuous(breaks = spin_x_breaks, labels = \(x) sub("-", "−", format(x, drop0trailing = TRUE))) +
     scale_shape_manual(values = c(A = 21, B = 24), labels = spin_split_lab, name = NULL) +
     scale_fill_manual(values = c("n.s." = "white", "p_spin < .05" = "gray55", "FDR < .05" = "black"),
                       name = NULL, drop = FALSE, na.translate = FALSE) +
-    guides(fill = guide_legend(override.aes = list(shape = 21)),
-           shape = guide_legend(override.aes = list(fill = "white"))) +
+    guides(fill = guide_legend(override.aes = list(shape = 21), order = 2),
+           shape = guide_legend(override.aes = list(fill = "white"), order = 1)) +
     labs(x = NULL, y = NULL) +
     theme_fig() +
     theme(legend.position = "bottom",
