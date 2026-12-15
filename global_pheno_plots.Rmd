@@ -136,6 +136,7 @@ point_ci_sum <- glob_phenos_point_ci %>%
          overlap_deriv = age_lower_max_deriv_M <= age_upper_max_deriv_F & age_lower_max_deriv_F <= age_upper_max_deriv_M) %>%
   arrange(pheno, cv_sample)
 
+#SIGNIFICANT DIFFS
 point_ci_sum %>% 
   filter(overlap_max==FALSE)
 point_ci_sum %>% filter(overlap_deriv==FALSE)
