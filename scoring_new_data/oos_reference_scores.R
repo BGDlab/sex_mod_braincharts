@@ -31,11 +31,10 @@ install_only <- "--install_only" %in% argv
 argv <- argv[!argv %in% c("--skip_install", "--install_only")]
 
 #pinned package versions:
-#- gamlssTools: predict_params() (data-free prediction of pb()/pvc()/random() models, which
-#  sanitized models need: gamlss's own predict() mis-centres pvc(x, by = <numeric>))
+#- gamlssTools: predict_params() (data-free prediction of pb()/pvc()/random() models
 #- gamlss2charts: predict_score.list() with `scale`/`which.params`, from the not-yet-merged PR
 #  at megardn/gamlss2charts. TODO: switch to andy1764/gamlss2charts@<merge SHA> once merged
-GAMLSSTOOLS_REF   <- "c7e1775c262c44061f3f6219f3431e9901aff55d"
+GAMLSSTOOLS_REF   <- "6a3793554a253f3cccbb86493c3f47c30c33ff82"
 GAMLSS2CHARTS_REF <- "8ce31665a4fe8ffcdd7fd4686ace96c626dbbf31"
 
 if (!skip_install) {
@@ -54,8 +53,8 @@ local({
   ps_list <- getS3method("predict_score", "list", envir = asNamespace("gamlss2charts"),
                          optional = TRUE)
   if (is.null(ps_list) || !all(c("which.params", "scale") %in% names(formals(ps_list))))
-    stop("gamlss2charts ", packageVersion("gamlss2charts"), " has no predict_score() list ",
-         "method with `which.params` and `scale`; install megardn/gamlss2charts@",
+    stop("gamlss2charts ", packageVersion("gamlss2charts"), " has out-of-date predict_score()",
+         " list method; install megardn/gamlss2charts@",
          GAMLSS2CHARTS_REF, call. = FALSE)
 })
 
@@ -120,7 +119,7 @@ df <- fread(args$df, na.strings = c("NA", "", '""'))
 
 # phenotypes to score - defaults to all
 pheno_list <- if (!is.null(pheno)) pheno else readLines(args$pheno_list, warn = FALSE)
-pheno_list <- drop_unmodeled(pheno_list, args$total)
+pheno_list <- drop_tbv_if_total(pheno_list, args$total)
 if (length(pheno_list) == 0)
   stop("no phenotypes to score with --total ", args$total, call. = FALSE)
 
@@ -131,9 +130,9 @@ if (length(pheno_list) == 0)
 #check variables used in all phenotype models and in --ref_data
 check_df(df, args$ref_data)
 
-#stable row key: submit_oos_reference_scores.sh numbers the rows in advance (in its copy
-#of --df) so every array task and the combine step share it; otherwise number them here
+#stable row key
 if (".row_id" %in% names(df)) {
+  #already numbered if ran 'submit_oos_reference_scores.sh', check
   stopifnot(".row_id must be unique, non-missing whole numbers" =
               is.numeric(df$.row_id) && !anyNA(df$.row_id) &&
               all(df$.row_id == round(df$.row_id)) && !anyDuplicated(df$.row_id))

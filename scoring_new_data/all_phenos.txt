@@ -224,6 +224,7 @@ SUBC.Left.Hippocampus
 SUBC.Left.Amygdala
 SUBC.Left.Accumbens.area
 SUBC.Left.VentralDC
+SUBC.Left.Inf.Lat.Vent
 SUBC.Right.Cerebellum.White.Matter
 SUBC.Right.Cerebellum.Cortex
 SUBC.Right.Thalamus.Proper
@@ -235,6 +236,7 @@ SUBC.Right.Amygdala
 SUBC.Right.Accumbens.area
 SUBC.Right.VentralDC
 SUBC.Right.Lateral.Ventricle
+SUBC.Right.Inf.Lat.Vent
 SUBC.CC_Posterior
 SUBC.CC_Mid_Posterior
 SUBC.CC_Central

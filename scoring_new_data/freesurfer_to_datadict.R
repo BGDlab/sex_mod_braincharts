@@ -6,7 +6,7 @@
 # Reshape FreeSurfer output into the wide, one-row-per-scan CSV for scoring described by
 # data_dictionary.csv:
 #   68 Desikan-Killiany regions x {SA, GM, CT}  (aparc.stats)
-#   30 subcortical volumes  (aseg.stats)
+#   32 subcortical volumes  (aseg.stats)
 #   global tissue volumes GMV / sGMV / WMV / CSF / CBV / TBV, mean.CT, total.SA
 #   fs_version_SA / _CT / _GM, study_site, sexMale, logAge_days
 #
@@ -143,10 +143,11 @@ SUBC_STRUCTS <- c(
   "Left.Cerebellum.Cortex", "Left.Thalamus.Proper", "Left.Caudate",
   "Left.Putamen", "Left.Pallidum", "3rd.Ventricle", "4th.Ventricle",
   "Brain.Stem", "Left.Hippocampus", "Left.Amygdala", "Left.Accumbens.area",
-  "Left.VentralDC", "Right.Cerebellum.White.Matter", "Right.Cerebellum.Cortex",
+  "Left.VentralDC", "Left.Inf.Lat.Vent", "Right.Cerebellum.White.Matter",
+  "Right.Cerebellum.Cortex",
   "Right.Thalamus.Proper", "Right.Caudate", "Right.Putamen", "Right.Pallidum",
   "Right.Hippocampus", "Right.Amygdala", "Right.Accumbens.area",
-  "Right.VentralDC", "Right.Lateral.Ventricle", "CC_Posterior",
+  "Right.VentralDC", "Right.Lateral.Ventricle", "Right.Inf.Lat.Vent", "CC_Posterior",
   "CC_Mid_Posterior", "CC_Central", "CC_Mid_Anterior", "CC_Anterior"
 )
 
@@ -199,7 +200,7 @@ DEFAULTS <- list(
 # printed by --help; the mapping details stay in the comment block at the top
 USAGE <- c(
   "Reshape FreeSurfer output into the wide, one-row-per-scan CSV described by",
-  "data_dictionary.csv (68 DK regions x {SA, GM, CT}, 30 subcortical volumes,",
+  "data_dictionary.csv (68 DK regions x {SA, GM, CT}, 32 subcortical volumes,",
   "global tissue volumes, pipeline version, site, sex, log age).",
   "",
   "Two input modes:",

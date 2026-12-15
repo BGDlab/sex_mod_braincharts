@@ -46,7 +46,7 @@ Rscript scoring_new_data/freesurfer_to_datadict.R \
   --out /tmp/test_datadict_tables.csv
 ```
 
-Both should write 3 rows x 249 columns (the 248 data dictionary variables plus
+Both should write 3 rows x 251 columns (the 250 data dictionary variables plus
 the `participant` ID column).
 
 ## Things worth breaking on purpose
