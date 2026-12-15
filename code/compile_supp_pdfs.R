@@ -148,6 +148,20 @@ make_fan_pdf <- function(axis, total) {
 # y-limits spanning at least [-0.1, 0.1], widened to fit the data if needed.
 min_ylim <- function(x) c(min(x, -0.1, na.rm = TRUE), max(x, 0.1, na.rm = TRUE))
 
+# Bottom legend of a plot. ggplot2 >= 3.5 has one guide box per side, and cowplot < 1.1.3's
+# get_legend() returns the first ("guide-box-right"), which is empty for a bottom legend;
+# so take the box by name ("guide-box" in older ggplot2).
+# ggplotGrob() opens a page on the current device, so build it on a throwaway device, not the PDF.
+bottom_legend <- function(p) {
+  old <- grDevices::dev.cur()
+  grDevices::pdf(NULL)
+  on.exit({ grDevices::dev.off(); if (old > 1) grDevices::dev.set(old) })
+  g <- ggplotGrob(p)
+  i <- which(g$layout$name %in% c("guide-box-bottom", "guide-box"))
+  if (length(i) == 0) stop("plot has no bottom legend")
+  g$grobs[[i[1]]]
+}
+
 make_sexdiff_pdf <- function() {
   output_pdf <- file.path(out_dir, "sex_diff_trajectories.pdf")
   png_dir <- file.path(base_dir, "figs/trajectory_plts")
@@ -193,7 +207,7 @@ make_sexdiff_pdf <- function() {
       theme(legend.position = "bottom") +
       coord_cartesian(ylim = min_ylim(df$logcv_M_div_F))
 
-    shared_legend <- get_legend(var_diff_plt)
+    shared_legend <- bottom_legend(var_diff_plt)
     var_diff_plt <- var_diff_plt + theme(legend.position = "none")
 
     p <- plot_grid(
