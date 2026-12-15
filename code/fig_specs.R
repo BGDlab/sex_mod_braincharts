@@ -345,8 +345,10 @@ brain_panel <- function(p, gap = BRAIN_GAP, gap_x = BRAIN_GAP_X, outline = BRAIN
 # Stack the panels of one brain plot (global / cortex / subcortex) into a column.
 #   brain:  list from plot_cv_brain(return_plt = FALSE): panels..., legend grob last
 #   legend: NULL to leave it off (e.g. a shared legend), or a brain_legend() result
-brain_stack <- function(brain, legend = NULL, legend_height = NULL, legend_side = "bottom") {
-  panels <- lapply(brain[-length(brain)], \(p) relabel_facets(brain_panel(p)))
+#   relabel: row strip labels to rewrite (see relabel_facets()), e.g. shorter ones for a short stack
+brain_stack <- function(brain, legend = NULL, legend_height = NULL, legend_side = "bottom",
+                        relabel = c("Subcortical Vol" = "Subcortical\nVol")) {
+  panels <- lapply(brain[-length(brain)], \(p) relabel_facets(brain_panel(p), relabel))
   # facet column labels ("Split B") are redundant inside a figure
   panels[[1]] <- panels[[1]] + theme(strip.text.x = element_blank(),
                                      strip.background.x = element_blank())

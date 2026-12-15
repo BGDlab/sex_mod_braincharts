@@ -256,18 +256,28 @@ panels3 <- list(
 ```
 
 ```{r}
-# Fig 3: top = A group brain plot | B group barplot over C group trajectories, shared legend;
+# Fig 3: top = A group brain plot | B group barplot, shared legend below;
+#        middle = C group trajectories across the full width;
 #        bottom = D silhouette elbow | E cluster medoid trajectories
-layout_fig3 <- function(group_brain, barplot, traj, elbow, medoid) {
+#   heights: inches for the top row, legend, C and the bottom row
+#   gap:     space between A and B (in); A gets exactly the width its stack needs, B the rest
+layout_fig3 <- function(group_brain, barplot, traj, elbow, medoid,
+                        heights = c(top = 3.3, legend = .4, traj = 2.0, bottom = 1.8), gap = 0.1) {
   leg <- brain_legend(barplot, "bottom", nrow = 2, title_position = "left")
+  # the top row is short, so the Global Vol and Subcortical Vol rows are too short for
+  # their labels on one line
+  brain <- brain_stack(group_brain, relabel = c("Global Vol" = "Global\nVol",
+                                                "Subcortical Vol" = "Subcort.\nVol"))
+  brain <- gtable::gtable_add_rows(brain, unit(10, "pt"), pos = 0)   # room above for "A"
+  w_a <- stack_width(brain, heights[["top"]])
+  top <- pg(brain, NULL, restyle(barplot) + theme(legend.position = "none"), nrow = 1,
+            rel_widths = c(w_a, gap, FIG_W2 - w_a - gap), labels = c("A", "", "B"))
   traj <- suppressMessages(restyle(traj) + reformat_x(simplified = TRUE))
-  right <- pg(restyle(barplot) + theme(legend.position = "none"), traj,
-              ncol = 1, rel_heights = c(1, 1.2), align = "v", axis = "l", labels = c("B", "C"))
-  top <- pg(brain_stack(group_brain), right, nrow = 1, rel_widths = c(1, 2.5), labels = c("A", ""))
   bottom <- pg(restyle(elbow), restyle(medoid), nrow = 1, rel_widths = c(1, 2.1),
                labels = c("D", "E"))
-  list(plot = plot_grid(top, leg, bottom, ncol = 1, rel_heights = c(4.1, .4, 1.8)),
-       height = 6.4)
+  list(plot = plot_grid(top, leg, pg(traj, labels = "C"), bottom, ncol = 1,
+                        rel_heights = heights),
+       height = sum(heights))
 }
 
 fig3 <- layout_fig3(cent_group, barplot, cent_traj_group, panels3$elbow, panels3$medoid)
@@ -291,26 +301,41 @@ cent_disagree_plt <- readRDS("figs/ggobjs/cent_disagree_bar_plt.rds")
 # Fig 5: A = case-control brain plot (one column per diagnosis) + legend;
 #        B = global-phenotype boxplots | C = model-disagreement bars, side by side
 #        (each re-faceted to `ncol` columns so the angled tick labels have room)
-layout_fig5 <- function(dx_brain, boxplot, disagree, ncol = 2) {
+#   bottom_height: inches for the B/C row; the A row is as tall as the brains need at full width
+layout_fig5 <- function(dx_brain, boxplot, disagree, ncol = 2, bottom_height = 3.3) {
   leg <- brain_legend(dx_brain[[1]], "right", bar_length = 1.2)
-  # six columns make the subcortex row too short for "Subcortical" on one line
+  # six columns make the subcortex row too short for "Subcortical" on one line.
+  # The legend is attached beside the panel rows, so A can span the full width.
   brain <- stack_panels(list(brain_panel(dx_brain[[1]]),
                             relabel_facets(brain_panel(dx_brain[[2]]),
-                                           c("Subcortical Vol" = "Subcort.\nVol"))))
+                                           c("Subcortical Vol" = "Subcort.\nVol"))),
+                        legend = leg, legend_side = "right")
   brain <- gtable::gtable_add_rows(brain, unit(6, "pt"), pos = 0)   # room for "A"
-  brain <- gtable::gtable_add_rows(brain, unit(4, "pt"))            
-  top <- plot_grid(brain, leg, nrow = 1, rel_widths = c(1, .08))
+  brain <- gtable::gtable_add_rows(brain, unit(4, "pt"))
+  # row height at which the brains fill the full width, so no blank space above or below
+  top_height <- stack_height(brain, FIG_W2)
 
-  boxplot <- set_text_size(rewrap(restyle(boxplot), ncol)) +
-    theme(legend.position = "bottom")
-  disagree <- rewrap(restyle(disagree), ncol) +
-    theme(legend.position = "bottom") +
-    labs(fill = "Brain Chart Model")
-  # same facet grid in both, so align their panel rows
-  bottom <- pg(boxplot, disagree, nrow = 1, rel_widths= c(2,1), align = "h", axis = "tb", labels = c("B", "C"))
+  # small keys and text, and no space around the legends
+  small_legend <- theme(legend.position = "bottom",
+                        legend.key.size = unit(8, "pt"),
+                        legend.text = element_text(size = TXT_PT - 1),
+                        legend.title = element_text(size = TXT_PT),
+                        legend.key.spacing.x = unit(3, "pt"),
+                        legend.margin = margin(0, 0, 0, 0),
+                        legend.box.spacing = unit(2, "pt"))
+  boxplot <- set_text_size(rewrap(restyle(boxplot), ncol)) + small_legend
+  # C is narrow: title above the keys so the whole legend fits under it
+  disagree <- rewrap(restyle(disagree), ncol) + small_legend +
+    labs(fill = "Brain Chart Model") +
+    guides(fill = guide_legend(title.position = "top", title.hjust = 0.5))
+  # line up the tops of their panels only: C's two-line legend is taller than B's, and
+  # aligning the bottoms too would leave B's panels short with blank space around its legend
+  bottom <- pg(boxplot, disagree, nrow = 1, rel_widths = c(2, 1), align = "h", axis = "t",
+               labels = c("B", "C"))
 
-  list(plot = pg(top, bottom, ncol = 1, rel_heights = c(1, 1.2), labels = c("A", "")),
-       height = 6)
+  list(plot = pg(brain, bottom, ncol = 1, rel_heights = c(top_height, bottom_height),
+                 labels = c("A", "")),
+       height = top_height + bottom_height)
 }
 
 fig5 <- layout_fig5(dx_brain_plt, dx_bxplt, cent_disagree_plt)
