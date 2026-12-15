@@ -335,7 +335,7 @@ spin_split_lab  <- c(A = "Split A", B = "Split B")
 # Column headings (two lines; directions go in the legend). 
 forest_cols <- function(which_map) {
   diff <- "sex bias"
-  share <- "Disease-effect regions\nwith male bias (%)"
+  share <- "Disease-effect regions\nwith male bias"
   dom   <- "Mean sex bias in regions\nwith − without dx effects"
   rho   <- paste0("Spearman ρ:\nS vs ", diff)
   c("Male share (lifespan)"              = share,
@@ -361,7 +361,13 @@ spin_x_breaks <- function(lims) {
 # breaks, since every other column is centred on 0 with spin nulls on both sides
 # (plot_spin_forest_tests() warns if that ever fails).
 spin_x_labels <- function(x) {
-  lab <- trimws(sub("-", "−", format(x, drop0trailing = TRUE)))
+  if (all(is.na(x))) return(rep(NA_character_, length(x)))
+  big <- max(abs(x), na.rm = TRUE)
+  div <- if (big >= 1e6) 1e6 else if (big >= 1e3) 1e3 else 1
+  sfx <- c("1e+06" = "M", "1000" = "k", "1" = "")[[as.character(div)]]
+  v <- x / div
+  lab <- trimws(sub("-", "−", format(v, drop0trailing = TRUE)))
+  lab <- ifelse(!is.na(v) & v != 0, paste0(lab, sfx), lab)          # 0 stays "0", not "0k"
   if (all(x >= 0, na.rm = TRUE)) lab <- paste0(lab, "%")
   lab[is.na(x)] <- NA
   lab
