@@ -56,3 +56,20 @@ fwrite(out, out_file)
 n_scored <- sum(paste0(phenos, "_centile") %in% names(out))
 cat("combined ", n_scored, "/", length(have), " phenotypes on ", n,
     " subjects -> ", out_file, "\n", sep = "")
+
+#how each site was scored, from the <pheno>.sites.csv files the array tasks wrote next to
+#their scores. report_sites() lives in the helpers, which sit next to this script
+script_file <- sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE))
+helpers <- file.path(dirname(normalizePath(script_file[1])), "oos_reference_scores_helper_funs.R")
+if (length(script_file) == 1 && file.exists(helpers)) {
+  source(helpers)
+  site_files <- sites_file(files)
+  site_files <- site_files[file.exists(site_files)]
+  if (length(site_files) > 0)
+    report_sites(as.data.frame(rbindlist(lapply(site_files, fread,
+                                                colClasses = list(character = "site")))),
+                 length(have))
+} else {
+  message("oos_reference_scores_helper_funs.R not found next to this script; ",
+          "skipping the SITES summary")
+}

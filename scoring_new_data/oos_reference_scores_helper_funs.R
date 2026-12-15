@@ -137,10 +137,54 @@ read_model <- function(p) {
   readRDS(con)
 }
 
+#read a list of phenotypes, one per line: trims whitespace, drops blank lines and duplicates
+read_pheno_list <- function(path) {
+  phenos <- trimws(readLines(path, warn = FALSE))
+  unique(phenos[nzchar(phenos)])
+}
+
+#keep the phenotypes that are columns of df (don't fetch models that can't be scored).
+#`quiet`: the default list (all phenotypes) is expected to have columns df lacks, so just say
+#how many are scored; a user-supplied list warns with the names it is skipping
+keep_phenos_in_df <- function(phenos, df, quiet = FALSE) {
+  absent <- setdiff(phenos, names(df))
+  if (length(absent) == length(phenos))
+    stop("none of the ", length(phenos), " phenotype(s) in --pheno_list are columns of --df",
+         call. = FALSE)
+  if (length(absent) > 0) {
+    msg <- paste0("skipping ", length(absent), " of ", length(phenos),
+                  ": not columns in --df")
+    if (quiet) {
+      message(msg)
+    } else {
+      warning(msg, ": ", paste(utils::head(absent, 10), collapse = ", "),
+              if (length(absent) > 10) ", ...", call. = FALSE, immediate. = TRUE)
+    }
+  }
+  intersect(phenos, names(df))
+}
+
+#warn, with counts, about rows that can't be used because a required column is missing.
+#`what` names the data ("--df" or "--ref_data CSV") and `fate` what happens to those rows
+warn_missing_covariates <- function(df, cols, what = "--df", fate = "will not be scored") {
+  df   <- as.data.frame(df)[, cols, drop = FALSE]
+  n_na <- vapply(df, function(x) sum(is.na(x)), integer(1))
+  if (!any(n_na > 0)) return(invisible(0L))
+  n_rows <- sum(!stats::complete.cases(df))
+  if (n_rows == nrow(df))
+    stop("every row of ", what, " is missing at least one of ", paste(cols, collapse = ", "),
+         " (", paste0(names(n_na)[n_na > 0], ": ", n_na[n_na > 0], " NA", collapse = ", "), ")",
+         call. = FALSE)
+  warning(n_rows, " of ", nrow(df), " row(s) of ", what, " ", fate, " because of missing values (",
+          paste0(names(n_na)[n_na > 0], ": ", n_na[n_na > 0], " NA", collapse = ", "), ")",
+          call. = FALSE, immediate. = TRUE)
+  invisible(n_rows)
+}
+
 #check df has the columns used in all phenotype models, and any columns named in a
 #--ref_data condition. a --ref_data CSV of reference rows gets the same checks as df
 #(also run once by submit_oos_reference_scores.sh before jobs are submitted)
-check_df <- function(df, ref_data = NULL) {
+check_df <- function(df, ref_data = NULL, what = "--df", fate = "will not be scored") {
   required <- c("study_site", "sexMale", "logAge_days")
   missing_required <- setdiff(required, names(df))
   
@@ -167,17 +211,26 @@ check_df <- function(df, ref_data = NULL) {
   
   if (length(msgs) > 0) stop(paste(msgs, collapse = "\n"), call. = FALSE)
   
-  stopifnot(
-    "sexMale must be numeric" = is.numeric(df$sexMale),
-    "sexMale must contain only 0/1" = all(df$sexMale %in% c(0, 1))
-  )
+  #sexMale: 0/1, or NA for rows that can't be scored (an all-NA column is read as logical)
+  sex <- df$sexMale
+  if (!all(is.na(sex))) {
+    if (!is.numeric(sex))
+      stop("sexMale must be numeric (0 = female, 1 = male), not ", class(sex)[1], call. = FALSE)
+    bad <- setdiff(unique(sex[!is.na(sex)]), c(0, 1))
+    if (length(bad) > 0)
+      stop("sexMale must be 0 (female), 1 (male) or NA; found ",
+           paste(utils::head(bad, 5), collapse = ", "), call. = FALSE)
+  }
+
+  #rows missing sex, age or batch can't be scored (or used as reference rows): say how many
+  warn_missing_covariates(df, required, what = what, fate = fate)
 
   #a CSV of reference rows (a path, or already read in by parse_args) gets the same checks
   ref_df <- if (is.data.frame(ref_data)) ref_data else if (is.character(ref_data) && file.exists(ref_data))
     data.table::fread(ref_data, na.strings = c("NA", "", '""'))
   if (!is.null(ref_df))
-    tryCatch(check_df(ref_df), error = function(e)
-      stop("in --ref_data CSV: ", conditionMessage(e), call. = FALSE))
+    tryCatch(check_df(ref_df, what = "--ref_data CSV", fate = "will not be used as reference rows"),
+             error = function(e) stop("in --ref_data CSV: ", conditionMessage(e), call. = FALSE))
 
   invisible(TRUE)
 }
@@ -241,17 +294,28 @@ add_sex_effect <- function(d) {
 
 #rows that define the reference group for batch offsets, from --ref_data:
 #  list(mask = logical, one per row of df, or NULL; ext = data.frame of external reference rows, or NULL)
-#a condition is evaluated once on the full df; NAs in it are only an error for rows that get scored
+#a condition is evaluated once on the full df. Rows where it is NA (e.g. a missing diagnosis)
+#are left out of the reference group, with a warning, but are still scored
 resolve_ref <- function(ref_data, df) {
   #no refdata
   if (is.null(ref_data)) return(list(mask = NULL, ext = NULL))
   #refdata is a separate dataframe
   if (is.data.frame(ref_data)) return(list(mask = NULL, ext = ref_data))
   #logical on condition defined by ref_data
-  mask <- eval(str2lang(ref_data), df, globalenv())
+  expr <- str2lang(ref_data)
+  mask <- eval(expr, df, globalenv())
   if (!is.logical(mask) || length(mask) != nrow(df))
     stop("--ref_data condition \"", ref_data, "\" must give TRUE/FALSE for every row of --df",
          call. = FALSE)
+  n_na <- sum(is.na(mask))
+  if (n_na > 0) {
+    cols <- intersect(all.vars(expr), names(df))
+    warning(n_na, " of ", nrow(df), " row(s) of --df left out of the reference group because ",
+            "--ref_data condition \"", ref_data, "\" is NA for them (missing values in ",
+            paste(cols, collapse = ", "), "). These rows are still scored",
+            call. = FALSE, immediate. = TRUE)
+    mask[is.na(mask)] <- FALSE
+  }
   list(mask = mask, ext = NULL)
 }
 
@@ -384,6 +448,17 @@ family_centiles <- function(fam, y, par) {
   do.call(pfun, c(list(q = y), as.list(par)))
 }
 
+#report how one batch was scored, for the end-of-run SITES summary. This signals a plain
+#condition: score_pheno_logged() records it, and with no handler (e.g. score_rows() called
+#directly) it does nothing. status: "in-sample", "re-estimated", "too few reference rows",
+#"adjustment failed"; n: rows of the batch being scored
+site_status <- function(site, status, n, split) {
+  signalCondition(structure(class = c("site_status", "condition"),
+                            list(message = status, call = NULL, site = site, status = status,
+                                 n = n, split = split)))
+  invisible(NULL)
+}
+
 #score the rows of `d` (all scorable) with model m. Rows from batches seen in the fit are scored
 #in-sample, with their fitted batch effect. Each new batch has its batch effect removed with
 #gamlssTools::predict_params(drop.term = batch) and re-estimated by
@@ -407,6 +482,7 @@ score_rows <- function(m, d, pheno, batch, ref_mask = NULL, ref_ext = NULL, min_
   if (length(in_idx) > 0) {
     par <- gamlssTools::predict_params(m, d[in_idx, , drop = FALSE], type = "response")
     cent[in_idx] <- family_centiles(fam, y[in_idx], par)
+    for (b in unique(site[in_idx])) site_status(b, "in-sample", sum(site == b), split)
   }
 
   #ID new batches
@@ -427,9 +503,11 @@ score_rows <- function(m, d, pheno, batch, ref_mask = NULL, ref_ext = NULL, min_
     if (n_ref == 0 || n_ref < min_ref) {
       warning(pheno, " split ", split, ": only ", n_ref, " reference row(s) in ", batch, " '", b,
               "' (min_ref = ", min_ref, "); returning NA")
+      site_status(b, "too few reference rows", length(b_idx), split)
       next
     }
 
+    adjusted <- TRUE
     cent[b_idx] <- tryCatch({
       new_rows <- d[b_idx, , drop = FALSE]
       params <- list(new = gamlssTools::predict_params(m, new_rows, drop.term = batch))
@@ -443,10 +521,12 @@ score_rows <- function(m, d, pheno, batch, ref_mask = NULL, ref_ext = NULL, min_
                   length(cb) == length(b_idx))
       cb
     }, error = function(e) {
+      adjusted <<- FALSE
       score_error(pheno, " split ", split, ": ", batch, " '", b,
                   "' could not be adjusted, returning NA (", conditionMessage(e), ")")
       rep(NA_real_, length(b_idx))
     })
+    site_status(b, if (adjusted) "re-estimated" else "adjustment failed", length(b_idx), split)
   }
 
   #don't let centile = 1 or 0 (undef z scores)
@@ -479,11 +559,8 @@ score_split <- function(pheno, split, model_dir, model_ref, total, df, batch, re
     ref$ext[scorable_rows(m, ref$ext, pheno, batch, what = "--ref_data CSV"), , drop = FALSE]
 
   #if scoring fails, return NA for this split
-  cent <- if (anyNA(ref_mask)) {
-    score_error(pheno, " split ", split, ": --ref_data condition is NA for ", sum(is.na(ref_mask)),
-                " scorable row(s), returning NA")
-    NULL
-  } else tryCatch(
+  #(NAs in a --ref_data condition were already set to FALSE by resolve_ref())
+  cent <- tryCatch(
     score_rows(m, as.data.frame(df)[idx, , drop = FALSE], pheno, batch,
                ref_mask = ref_mask, ref_ext = ref_ext, min_ref = min_ref, split = split),
     error = function(e) {
@@ -544,9 +621,11 @@ score_pheno <- function(pheno, df, total, batch, splits = c("A", "B"), ref, min_
 
 #score one pheno, collecting its warnings and errors instead of printing them.
 #an error returns NULL scores (pheno left out of the output) instead of stopping the run.
-#returns list(scores = score_pheno() output or NULL, log = data.frame(pheno, type, message) or NULL)
+#returns list(scores = score_pheno() output or NULL, log = data.frame(pheno, type, message) or NULL,
+#             sites = data.frame(pheno, split, site, status, n) or NULL, see site_status())
 score_pheno_logged <- function(pheno, ...) {
   log <- list()
+  sites <- list()
   add_log <- function(type, msg) {
     log[[length(log) + 1]] <<- data.frame(pheno = pheno, type = type, message = msg)
   }
@@ -562,8 +641,56 @@ score_pheno_logged <- function(pheno, ...) {
     warning = function(w) {
       add_log(if (inherits(w, "score_error")) "error" else "warning", conditionMessage(w))
       invokeRestart("muffleWarning")
+    },
+    site_status = function(s) {
+      sites[[length(sites) + 1]] <<- data.frame(pheno = pheno, split = s$split,
+                                                site = as.character(s$site),
+                                                status = s$status, n = s$n)
     }
   )
 
-  list(scores = scores, log = do.call(rbind, log))
+  list(scores = scores, log = do.call(rbind, log), sites = do.call(rbind, sites))
 }
+
+#headings for the SITES summary, in the order they are printed
+SITE_STATUS_TEXT <- c(
+  "re-estimated" =
+    "Out-of-sample sites: batch offsets re-estimated from your reference rows",
+  "too few reference rows" =
+    "Out-of-sample sites NOT scored: fewer reference rows than --min_ref",
+  "adjustment failed" =
+    "Out-of-sample sites NOT scored: re-estimating the batch offsets failed (see ERRORS)",
+  "in-sample" = paste0(
+    "In-sample sites: the batch label matches a site in the models' training data, so these rows\n",
+    "were scored with that training site's fitted offsets.\n",
+    "If this is new data that should not share the training site's offsets, give it a new label")
+)
+
+#print how each site (batch) was scored: one line per site and status, counting phenotypes.
+#`sites`: rows from score_pheno_logged()$sites (or the per-phenotype files written by array
+#tasks); `n_phenos`: number of phenotypes the run tried to score
+report_sites <- function(sites, n_phenos) {
+  if (is.null(sites) || nrow(sites) == 0) return(invisible(NULL))
+  sites$site <- as.character(sites$site)
+  cat("\n==== SITES (", length(unique(sites$site)), " site(s)) ====\n", sep = "")
+  for (st in intersect(names(SITE_STATUS_TEXT), unique(sites$status))) {
+    s <- sites[sites$status == st, , drop = FALSE]
+    cat("\n", SITE_STATUS_TEXT[[st]], ":\n", sep = "")
+    for (b in sort(unique(s$site))) {
+      sb <- s[s$site == b, , drop = FALSE]
+      ph <- unique(sb$pheno)
+      cat("  ", b, ": ", max(sb$n), " row(s), ", length(ph), "/", n_phenos, " phenotype(s)",
+          if (length(ph) < n_phenos)
+            paste0(" (", paste(utils::head(ph, 5), collapse = ", "), if (length(ph) > 5) ", ...", ")"),
+          "\n", sep = "")
+    }
+  }
+  mixed <- names(which(tapply(sites$status, sites$site, function(x) length(unique(x)) > 1)))
+  if (length(mixed) > 0)
+    cat("\nNOTE: ", paste(mixed, collapse = ", "), " scored differently across phenotypes or ",
+        "split models (listed under more than one heading above)\n", sep = "")
+  invisible(NULL)
+}
+
+#file next to an array task's scores holding its site statuses (scores/<pheno>.sites.csv)
+sites_file <- function(scores_file) paste0(sub("\\.csv$", "", scores_file), ".sites.csv")

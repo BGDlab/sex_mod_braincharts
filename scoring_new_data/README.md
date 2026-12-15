@@ -139,7 +139,7 @@ prior to scoring.
 | `--age-col`, `--age-units` | Age at scan, in `days` (default), `weeks`, `months` or `years`. |
 | `--age-type` | `birth` (default) adds 280 days of gestation to get post-conception age. Use `postconception` if the age column already is post-conception age. |
 | `--ga-col`, `--ga-units` | Per-subject gestational age at birth, used instead of 280 days where it isn't NA. |
-| `--sex-col` | Recoded to `sexMale` (1/0). `--male-values` / `--female-values` set which values count as male/female (defaults: `M,m,Male,male,MALE` and `F,f,Female,female,FEMALE`). Any other value becomes NA, with a warning. |
+| `--sex-col` | Recoded to `sexMale` (1/0). `--male-values` / `--female-values` set which values count as male/female (defaults: `M,m,Male,male,MALE` and `F,f,Female,female,FEMALE`). Any other value becomes NA, with a warning, and those rows are not scored in Step 2. |
 | `--study`, `--site-col` | `study_site` becomes `<study>_<site>`. Use a study label that won't clash with the training studies. |
 | `--fs-version` | Fills `fs_version_SA`, `_CT` and `_GM`. Override them one at a time with `--fs-version-sa`/`-ct`/`-gm`. |
 
@@ -202,16 +202,21 @@ gamlss models to the script via `--model_dir`.
 
 ### Input data
 
-`--df` must be a CSV whose columns follow `data_dictionary.csv`. Every row needs:
+`--df` must be a CSV whose columns follow `data_dictionary.csv`. Every row to be scored needs:
 
 | Column | Notes |
 |---|---|
-| `study_site` | Batch variable (change it with `--batch`). New sites are fine: their effects are estimated from your reference rows and removed. |
-| `sexMale` | Numeric 0/1 only, with Female = 0 and Male = 1 |
+| `study_site` | Batch variable (change it with `--batch`). New sites are fine: their effects are estimated from your reference rows and removed. Use labels that don't match the training sites (see [Output](#output)). |
+| `sexMale` | Numeric, with Female = 0 and Male = 1. Any other value is an error. |
 | `logAge_days` | log10 of post-conception age in days (age from birth in days + 280). |
 | at least one of `fs_version_SA`, `fs_version_CT`, `fs_version_GM` | Must use the training labels listed in Step 1. |
 | the phenotype columns | Any phenotypes you want scored. |
 | `mean.CT`, `total.SA` | Only needed with `--total TRUE` (see below). `TBV` is scored as a phenotype with `--total FALSE`, and is needed as the volume covariate with `--total TRUE`. |
+
+Rows missing `study_site`, `sexMale` or `logAge_days` are kept in the output but not
+scored (their score columns are NA). The script warns at the start of the run with how many
+rows that is and which columns are missing. Rows missing a phenotype are likewise not scored
+for that phenotype.
 
 ### Run it
 
@@ -235,10 +240,10 @@ underscores are interchangeable (`--min-ref` = `--min_ref`).
 | `--df` | yes | | CSV of data to score (a local path or URL). |
 | `--total` | | `FALSE` | `TRUE` scores against models that correct for total brain size; `FALSE` against uncorrected models. See below. |
 | `--out_file` | yes | | Where to write the output CSV. Its folder must already exist. |
-| `--ref_data` | | none | Which rows define the reference group for estimating batch effects. Defaults to all rows; give either a condition on columns of `--df`, e.g. `"dx == 'CN'"`, or a path to a CSV of reference rows. |
+| `--ref_data` | | none | Which rows define the reference group for estimating batch effects. Defaults to all rows; give either a condition on columns of `--df`, e.g. `"dx == 'CN'"`, or a path to a CSV of reference rows. Rows where the condition is NA (e.g. a missing `dx`) are left out of the reference group, with a warning, but still scored. |
 | `--min_ref` | | `100` | Minimum number of reference rows a site needs for its batch effect to be reliably estimated. Sites with fewer get NA scores. Default based on authors' testing. |
 | `--batch` | | `study_site` | Column holding the batch (site) variable whose effects will be estimated and removed. |
-| `--pheno_list` | | all 244 phenotypes (`all_phenos.txt` on GitHub) | To score just a subset, pass a text file of phenotypes to score, one phenotype column name per line. |
+| `--pheno_list` | | all 244 phenotypes (`all_phenos.txt` on GitHub) | To score just a subset, pass a text file of phenotypes to score, one phenotype column name per line. Only phenotypes that are columns of `--df` are scored, so the default scores every phenotype your data has. |
 | `--model_dir` | | none (stream from GitHub) | Alternatively, can point to a folder containing brain chart models. |
 | `--model_ref` | | `main` | Branch, tag or commit SHA of `BGDlab/sex_mod_braincharts` to stream models from. Ignored when `--model_dir` is set. Pin a tag or SHA for reproducible results. |
 
@@ -265,6 +270,9 @@ a reference group (typically controls). Scores for all rows, patients included, 
 relative to that reference group. Each site needs at least `--min_ref` reference
 rows; otherwise scores are returned as NA. For more details, see [`gamlss2charts`](https://github.com/andy1764/gamlss2charts).
 
+For rows where the `--ref_data` condition is NA, they are scored but not used to
+estimate site effects (i.e. treated like non-reference data.
+
 How it works: for each new site, the site effects of the training sites are removed from
 every moment of the model that has one (`random(study_site)` in mu and sigma, and, for
 some phenotypes, `study_site` as a fixed effect in nu). The model's parameters are then
@@ -280,6 +288,17 @@ plus two columns for each phenotype that was scored:
 
 - `<pheno>_z`: standardized score (average of the split A and B models)
 - `<pheno>_centile`: the corresponding centile, between 0 and 1
+
+The end of the run prints a SITES summary showing how each site was scored:
+
+- **Out-of-sample** (the usual case): the site's offsets were re-estimated from its
+  reference rows. Sites with fewer than `--min_ref` reference rows, or where
+  re-estimation failed, are listed separately and get NA scores.
+- **In-sample**: the site's label exactly matches a site in the models' training data (labels
+  look like `study-ABIDE_site-NYU`). Those rows are scored by applying the offsets
+  determined in model training. If you suspect this happened by coincidence (i.e.
+  the data was NOT actually included in model training), give the site new label
+  and re-run to estimate new batch effects.
 
 ### Running on a SLURM cluster
 
@@ -332,11 +351,13 @@ The submit script:
    nodes need to see the same R library.
 4. Submits the job array (`subjob_oos_reference_scores.sh`). Each task writes
    `<out_file stem>_array/scores/<pheno>.csv`, containing only the `.row_id`
-   column and that phenotype's score columns, for the rows it scored.
+   column and that phenotype's score columns, for the rows it scored. It also
+   prints info about how each site was scored next to it in `<pheno>.sites.csv`
+   (see [Output](#output)).
 5. Submits a combine job (`combine_oos_reference_scores.R`) once the scoring
    array finishes to match each phenotype's scores back to the rows of `df.csv`
    they were derived from (saved as `--out_file`). Warns about any missing
-   phenotypes.
+   phenotypes, and prints the SITES summary (see [Output](#output)).
 
 Logs for every task and for the combine step go to `<out_file stem>_array/logs/`.
 The `<out_file stem>_array/` folder can be deleted once you've checked the
