@@ -330,13 +330,13 @@ spin_split_lab  <- c(A = "Split A", B = "Split B")
 
 # ---- forest plot: one column per test (own x axis), rows = phenotype ----
 # A = median maps, B = variability maps. Reference line: 0 (no difference / no correlation),
-# 0.5 for male share (equal M/F counts).
+# 50% for male share (equal M/F counts; male share is plotted as a percentage).
 
 # Column headings (two lines; directions go in the legend). 
 forest_cols <- function(which_map) {
-  diff <- "sex difference"
-  share <- "Male share of\nsex-biased dx regions"
-  dom   <- paste0("Dx regions − others:\nmean ", diff)
+  diff <- "sex bias"
+  share <- "Disease-effect regions\nwith male bias (%)"
+  dom   <- "Mean sex bias in regions\nwith − without dx effects"
   rho   <- paste0("Spearman ρ:\nS vs ", diff)
   c("Male share (lifespan)"              = share,
     "Dx regions − rest (lifespan)"  = dom,
@@ -356,6 +356,17 @@ spin_x_breaks <- function(lims) {
   b
 }
 
+# x labels: minus signs, and "%" on the male-share column. Each column has its own range, but the
+# label function only sees the breaks; male share (0-100) is the only column with no negative
+# breaks, since every other column is centred on 0 with spin nulls on both sides
+# (plot_spin_forest_tests() warns if that ever fails).
+spin_x_labels <- function(x) {
+  lab <- trimws(sub("-", "−", format(x, drop0trailing = TRUE)))
+  if (all(x >= 0, na.rm = TRUE)) lab <- paste0(lab, "%")
+  lab[is.na(x)] <- NA
+  lab
+}
+
 # One forest panel: the tests of one map at one timing ("lifespan" or "case age")
 plot_spin_forest_tests <- function(df, which_map, which_timing, y_axis = TRUE, row_strips = TRUE) {
   cols <- forest_cols(which_map)
@@ -366,8 +377,15 @@ plot_spin_forest_tests <- function(df, which_map, which_timing, y_axis = TRUE, r
                                   sig_fdr ~ "FDR < .05",
                                   p_spin < 0.05 ~ "p_spin < .05",
                                   TRUE ~ "n.s."),
-                        levels = c("n.s.", "p_spin < .05", "FDR < .05")))
-  ref <- distinct(d, col, metric) %>% mutate(ref = if_else(metric == "male_share", 0.5, 0))
+                        levels = c("n.s.", "p_spin < .05", "FDR < .05")),
+           # male share as a percentage
+           across(c(obs, null_lo, null_hi), ~ if_else(metric == "male_share", .x * 100, .x)))
+  ref <- distinct(d, col, metric) %>% mutate(ref = if_else(metric == "male_share", 50, 0))
+  # spin_x_labels() puts "%" on any column with no negative values: only male share should qualify
+  all_pos <- d %>% dplyr::filter(metric != "male_share") %>% group_by(col) %>%
+    summarise(lo = min(c(obs, null_lo), na.rm = TRUE)) %>% dplyr::filter(lo >= 0)
+  if (nrow(all_pos)) warning("no negative values in: ", paste(all_pos$col, collapse = "; "),
+                             " -- its x labels will get a % sign")
   untested <- dplyr::filter(d, is.na(p_spin)) %>% left_join(ref, by = c("col", "metric"))
   dodge <- position_dodge(width = 0.7)
   ggplot(d, aes(y = dx_tested, group = cv_sample)) +
@@ -381,7 +399,7 @@ plot_spin_forest_tests <- function(df, which_map, which_timing, y_axis = TRUE, r
     facet_grid(rows = vars(pheno_cat), cols = vars(col), scales = "free_x",
                labeller = labeller(pheno_cat = spin_cat_labels)) +
     scale_y_discrete(limits = rev) +
-    scale_x_continuous(breaks = spin_x_breaks, labels = \(x) sub("-", "−", format(x, drop0trailing = TRUE))) +
+    scale_x_continuous(breaks = spin_x_breaks, labels = spin_x_labels) +
     scale_shape_manual(values = c(A = 21, B = 24), labels = spin_split_lab, name = NULL) +
     scale_fill_manual(values = c("n.s." = "white", "p_spin < .05" = "gray55", "FDR < .05" = "black"),
                       name = NULL, drop = FALSE, na.translate = FALSE) +
