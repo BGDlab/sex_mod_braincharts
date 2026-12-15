@@ -16,8 +16,8 @@ Any batch (site) effects of your data are estimated and removed along the way.
    git checkout main
    ```
 
-2. **Install R packages.** You need `dplyr`, `data.table`, `gamlss`, `devtools` and `remotes`.
-   The scoring script installs `gamlssTools` and `gamlss2charts` from GitHub itself.
+2. **Install R packages.** You need `dplyr`, `data.table`, `gamlss`, `gamlss2`, `devtools` and `remotes`.
+   The scoring script installs pinned versions of `gamlssTools` and `gamlss2charts` from GitHub itself.
    See [Requirements](#requirements).
 
 3. **Format your data** as one CSV with the columns in `data_dictionary.csv`. At
@@ -184,14 +184,17 @@ reference models and adds z-score and centile columns to your data.
 
 ### Requirements
 
-R with `dplyr`, `data.table`, `gamlss`, `devtools` and `remotes`. The script
-also installs the development versions of [`gamlssTools`](https://github.com/BGDlab/gamlssTools) 
-and [`gamlss2charts`](https://github.com/andy1764/gamlss2charts).
+R with `dplyr`, `data.table`, `gamlss`, `gamlss2`, `devtools` and `remotes`. The script
+also installs pinned versions of [`gamlssTools`](https://github.com/BGDlab/gamlssTools)
+and [`gamlss2charts`](https://github.com/andy1764/gamlss2charts) (the commits are set at
+the top of `oos_reference_scores.R`; `gamlss2charts` currently comes from a fork,
+[`megardn/gamlss2charts`](https://github.com/megardn/gamlss2charts), until its
+`predict_score()` changes are merged upstream).
 
-By default, helper functions and gamlss models are streamed from GitHub to save
-memory and space on your local machine. To use the scripts offline, you must
-save `oos_reference_scores_helper_funs.R` to the same directory as `oos_reference_scores.R`
-and download the necessary gamlss models. Note that reference scores are calculated as 
+`oos_reference_scores.R` uses the copy of `oos_reference_scores_helper_funs.R` in its
+own folder, and only streams the helpers from GitHub if there is none. By default the
+gamlss models are streamed from GitHub to save memory and space on your local machine.
+To use the scripts offline, download the necessary gamlss models. Note that reference scores are calculated as 
 an average across two models (each fit on a different split-half of the LBCC data, 
 see Gardner et al for details); downloading only one set of models (i.e. only split A or B) 
 may result in misleading reference scores. Pass the directory containing your local 
@@ -204,7 +207,7 @@ gamlss models to the script via `--model_dir`.
 | Column | Notes |
 |---|---|
 | `study_site` | Batch variable (change it with `--batch`). New sites are fine: their effects are estimated from your reference rows and removed. |
-| `sexMale` | Numeric 0/1 only. The script stops if it finds other values. |
+| `sexMale` | Numeric 0/1 only. The script stops if it finds other values. The models code sex as `sexEffect` (-1 female, +1 male), which the script derives from `sexMale`. |
 | `logAge_days` | log10 of post-conception age in days. |
 | at least one of `fs_version_SA`, `fs_version_CT`, `fs_version_GM` | Must use the training labels listed in Step 1. |
 | the phenotype columns | Any phenotypes you want scored. |
@@ -261,6 +264,18 @@ can be done on the full group (i.e. all data in that batch, default), or, option
 a reference group (typically controls). Scores for all rows, patients included, are then 
 relative to that reference group. Each site needs at least `--min_ref` reference
 rows; otherwise scores are returned as NA. For more details, see [`gamlss2charts`](https://github.com/andy1764/gamlss2charts).
+
+How it works: for each new site, the site effects of the training sites are removed from
+every moment of the model that has one (`random(study_site)` in mu and sigma, and, for
+some phenotypes, `study_site` as a fixed effect in nu). The model's parameters are then
+predicted from its stored coefficients (`gamlssTools::predict_params()`), and
+`gamlss2charts::predict_score()` estimates one shift per moment for the new site from its
+reference rows. Because up to three shifts are estimated per site, small reference groups
+give noisy scores, so keep `--min_ref` near its default.
+
+Sites that were in the training data (same `study_site` label) are not re-estimated: they
+are scored with the site effects fitted to them, as in Gardner et al. To treat such a site
+as new, give it a label that isn't a training site.
 
 ### Output
 
