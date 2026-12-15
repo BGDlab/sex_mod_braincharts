@@ -357,10 +357,9 @@ spin_fig_df <- function(cc_spin, cc_age_spin) {
 # A = median maps, B = variability maps. Reference line: 0 (no difference / no correlation),
 # 0.5 for male share (equal M/F counts).
 
-# Column headings (two lines; directions go in the legend). They name the map (median vs
-# variability), so each panel gets its own set.
+# Column headings (two lines; directions go in the legend). 
 forest_cols <- function(which_map) {
-  diff <- if (which_map == "Median") "sex difference" else "variability difference"
+  diff <- "sex difference"
   share <- "Male share of\nsex-biased dx regions"
   dom   <- paste0("Dx regions − others:\nmean ", diff)
   rho   <- paste0("Spearman ρ:\nRESI vs ", diff)
@@ -387,10 +386,10 @@ plot_spin_forest_tests <- function(df, which_map, which_timing, y_axis = TRUE, r
   dodge <- position_dodge(width = 0.7)
   ggplot(d, aes(y = dx_tested, group = cv_sample)) +
     geom_vline(data = ref, aes(xintercept = ref), colour = "gray60", linewidth = LINE_MIN) +
-    geom_linerange(aes(xmin = null_lo, xmax = null_hi), position = dodge,
-                   colour = "gray82", linewidth = 1.8, na.rm = TRUE) +
+    geom_linerange(aes(xmin = null_lo, xmax = null_hi, color = dx_tested), position = dodge,
+                   alpha=.4, linewidth = 1.8, na.rm = TRUE, show.legend = FALSE) +
     geom_point(aes(x = obs, shape = cv_sample, fill = sig), position = dodge, size = 1.3,
-               stroke = 0.4, na.rm = TRUE) +
+               stroke = 0.4, na.rm = TRUE, show.legend = TRUE) +
     geom_point(data = untested, aes(x = ref), shape = 4, position = dodge, size = 0.9,
                stroke = 0.4, colour = "gray45") +
     facet_grid(rows = vars(pheno_cat), cols = vars(col), scales = "free_x",
@@ -400,8 +399,8 @@ plot_spin_forest_tests <- function(df, which_map, which_timing, y_axis = TRUE, r
     scale_shape_manual(values = c(A = 21, B = 24), labels = spin_split_lab, name = NULL) +
     scale_fill_manual(values = c("n.s." = "white", "p_spin < .05" = "gray55", "FDR < .05" = "black"),
                       name = NULL, drop = FALSE, na.translate = FALSE) +
-    guides(fill = guide_legend(override.aes = list(shape = 21)),
-           shape = guide_legend(override.aes = list(fill = "white"))) +
+    guides(fill = guide_legend(override.aes = list(shape = 21), order = 2),
+           shape = guide_legend(override.aes = list(fill = "white"), order = 1)) +
     labs(x = NULL, y = NULL) +
     theme_fig() +
     theme(legend.position = "bottom",
@@ -452,11 +451,7 @@ plot_spin_forest_all <- function(df) {
     forest_map_panel(df, "Variability", "Sex difference in variability (log M/F coefficient of variation)"),
     leg,
     ncol = 1, rel_heights = c(1, 1, 0.05), labels = c("A", "B", ""))
-  key <- ggdraw() +
-    draw_label(paste("Points: observed value.  Gray bars: middle 95% of the spin null.",
-                     " ×: not tested (no dx-significant or sex-biased regions)."),
-               size = TXT_PT - 1.5, fontfamily = FIG_FONT, x = 0.01, hjust = 0)
-  plot_grid(panels, key, ncol = 1, rel_heights = c(1, 0.025))
+  plot_grid(panels)
 }
 ```
 
