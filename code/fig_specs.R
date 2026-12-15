@@ -186,13 +186,20 @@ brain_legend <- function(panel, position = c("bottom", "right"), bar_length = 1.
     theme(legend.position = position,
           legend.direction = if (horiz) "horizontal" else "vertical",
           legend.justification = "center",
-          legend.title = element_text(size = TXT_PT, hjust = if (horiz) 0.5 else 0),
+          # a title left/right of the bar runs up the side, to keep the legend narrow
+          legend.title = if (title_position %in% c("left", "right")) {
+            element_text(size = TXT_PT, angle = 90, hjust = 0.5, vjust = 0.5)
+          } else {
+            element_text(size = TXT_PT, hjust = if (horiz) 0.5 else 0)
+          },
           legend.text = element_text(size = TXT_PT - 1.5, lineheight = 0.9),
           legend.key.size = unit(0.13, "in"),
           legend.key.spacing.x = unit(4, "pt"),
           legend.margin = margin(0, 0, 0, 0))
   leg <- cowplot::get_legend(p)
-  if (continuous && horiz && !is.null(end_labels)) leg <- add_bar_end_labels(leg, end_labels)
+  if (continuous && !is.null(end_labels)) {
+    leg <- if (horiz) add_bar_end_labels(leg, end_labels) else add_bar_end_labels_v(leg, end_labels)
+  }
   leg
 }
 
@@ -220,6 +227,31 @@ add_bar_end_labels <- function(leg, labels, pad = unit(3, "pt")) {
   leg
 }
 
+# Put text below (labels[1], low end) and above (labels[2], high end) a vertical colorbar,
+# centred on the bar.
+#   leg: legend gtable from cowplot::get_legend()
+add_bar_end_labels_v <- function(leg, labels, pad = unit(3, "pt")) {
+  i <- which(leg$layout$name == "guides")
+  g <- leg$grobs[[i]]
+  bar <- g$layout[g$layout$name == "bar", ]
+  txt <- function(lab, vjust) {
+    y <- if (vjust == 1) unit(1, "npc") - pad else pad
+    grid::textGrob(lab, y = y, vjust = vjust,
+                   gp = grid::gpar(fontsize = TXT_PT - 1.5, fontfamily = FIG_FONT, fontface = "italic"))
+  }
+  lo <- txt(labels[1], 1)
+  hi <- txt(labels[2], 0)
+  # the pad goes between the text and the bar (tick labels at the bar ends need it too);
+  # bottom first so the bar's row index still holds when adding the top one
+  g <- gtable::gtable_add_rows(g, 2 * pad + grid::grobHeight(lo), pos = bar$b)
+  g <- gtable::gtable_add_grob(g, lo, t = bar$b + 1, l = bar$l, clip = "off", name = "end-lo")
+  g <- gtable::gtable_add_rows(g, grid::grobHeight(hi) + 2 * pad, pos = bar$t - 1)
+  g <- gtable::gtable_add_grob(g, hi, t = bar$t, l = bar$l, clip = "off", name = "end-hi")
+  leg$grobs[[i]] <- g
+  leg$heights[leg$layout$t[i]] <- gtable::gtable_height(g)
+  leg
+}
+
 # Change facet row labels of a saved facet_grid plot, e.g. to wrap a strip that doesn't fit.
 # Labels not in `map` are left as they are.
 relabel_facets <- function(p, map = c("Subcortical Vol" = "Subcortical\nVol")) {
@@ -237,15 +269,68 @@ relabel_facets <- function(p, map = c("Subcortical Vol" = "Subcortical\nVol")) {
                    switch = prm$switch, margins = prm$margins))
 }
 
+# ---- brain panel outlines and spacing ----
+# Change these after sourcing this file, like FIG_THEME.
+#   BRAIN_OUTLINE: scale for the region outline / hatching line widths of the saved brain plots
+#                  (1 = as saved: ~1 pt black outline on a ~1.4 pt white halo); never drawn
+#                  thinner than the 0.28 pt minimum
+#   BRAIN_GAP:     pt between rows of brain panels (facet rows and stacked plots)
+#                  (NULL = keep each saved plot's own margins and panel spacing)
+#   BRAIN_GAP_X:   pt between facet columns (e.g. Fig 5's diagnoses); keep it well above the
+#                  space between the two brains inside a panel, or the columns run together
+#                  (NULL = same as BRAIN_GAP)
+#   BRAIN_EXPAND:  FALSE drops the padding coord_sf adds around the brains inside each panel
+BRAIN_OUTLINE <- 0.6   # black outline ~0.6 pt on a ~0.9 pt halo; hatching at the 0.28 pt floor
+BRAIN_GAP     <- 4
+BRAIN_GAP_X   <- 14
+BRAIN_EXPAND  <- FALSE
+
+# Scale the line widths of a saved brain plot's outline layers. Works on copies of the
+# layers, so the plot it was given is left as it was.
+thin_outlines <- function(p, scale = BRAIN_OUTLINE) {
+  if (scale == 1) return(p)
+  p$layers <- lapply(p$layers, function(l) {
+    s <- l$aes_params$size
+    if (!inherits(l$geom, "GeomBrain") || is.null(s) || !is.numeric(s) || all(s == 0)) return(l)
+    # ggproto() looks its parent up by name later, so the copy needs a name of its own
+    thin <- ggplot2::ggproto(NULL, l)
+    thin$aes_params$size <- pmax(s * scale, LINE_MIN)
+    thin
+  })
+  p
+}
+
+# A saved plot_cv_brain() panel, restyled for a figure: base theme, text sizes, outline
+# widths and spacing (BRAIN_THEME, BRAIN_OUTLINE, BRAIN_GAP, BRAIN_GAP_X, BRAIN_EXPAND)
+brain_panel <- function(p, gap = BRAIN_GAP, gap_x = BRAIN_GAP_X, outline = BRAIN_OUTLINE,
+                        expand = BRAIN_EXPAND) {
+  if (!inherits(p, "ggplot")) return(p)
+  p <- thin_outlines(restyle(p, space = FALSE, base = BRAIN_THEME), outline)
+  if (!is.null(gap)) {
+    # half the gap above and below each plot, so stacked rows end up `gap` apart too
+    p <- p + theme(panel.spacing.y = unit(gap, "pt"),
+                   panel.spacing.x = unit(gap_x %||% gap, "pt"),
+                   plot.margin = margin(gap / 2, 0, gap / 2, 0))
+  } else if (!is.null(gap_x)) {
+    p <- p + theme(panel.spacing.x = unit(gap_x, "pt"))
+  }
+  if (!expand) {
+    # clip off: outlines on the panel edge would otherwise lose half their width
+    coord <- p$coordinates   # bind the parent first (see thin_outlines())
+    p$coordinates <- ggplot2::ggproto(NULL, coord, expand = FALSE, clip = "off")
+  }
+  p
+}
+
 # Stack the panels of one brain plot (global / cortex / subcortex) into a column.
 #   brain:  list from plot_cv_brain(return_plt = FALSE): panels..., legend grob last
 #   legend: NULL to leave it off (e.g. a shared legend), or a brain_legend() result
-brain_stack <- function(brain, legend = NULL, legend_height = NULL) {
-  panels <- lapply(brain[-length(brain)], \(p) relabel_facets(restyle(p, space = FALSE, base = BRAIN_THEME)))
+brain_stack <- function(brain, legend = NULL, legend_height = NULL, legend_side = "bottom") {
+  panels <- lapply(brain[-length(brain)], \(p) relabel_facets(brain_panel(p)))
   # facet column labels ("Split B") are redundant inside a figure
   panels[[1]] <- panels[[1]] + theme(strip.text.x = element_blank(),
                                      strip.background.x = element_blank())
-  stack_panels(panels, legend, legend_height)
+  stack_panels(panels, legend, legend_height, legend_side)
 }
 
 # Stack fixed-aspect (ggseg / coord_sf) plots into one column whose panels share a width.
@@ -255,18 +340,30 @@ brain_stack <- function(brain, legend = NULL, legend_height = NULL) {
 # and respect = TRUE keeps each panel's aspect ratio: the panel edges line up exactly.
 # The stack is centred in its cell; stack_height() gives the height that fills a width.
 #   legend_height: inches for the legend row under the panels; NULL = the legend's own height
-stack_panels <- function(plots, legend = NULL, legend_height = NULL) {
+#   legend_side:   "bottom", or "right" for a (vertical) legend in a column beside the panels
+stack_panels <- function(plots, legend = NULL, legend_height = NULL,
+                         legend_side = c("bottom", "right")) {
+  legend_side <- match.arg(legend_side)
   g <- do.call(rbind, c(lapply(plots, ggplotGrob), size = "max"))
   # one-line strips would sit centred in the column sized for the widest (two-line) strip:
   # stretch every row strip to the full column so the strips line up too
   for (i in grep("^strip-r", g$layout$name)) g$grobs[[i]]$widths <- unit(1, "null")
   if (!is.null(legend)) {
     leg <- if (inherits(legend, "ggplot")) ggplotGrob(legend) else legend
-    if (is.null(legend_height)) legend_height <- fixed_height(leg)
-    g <- gtable::gtable_add_rows(g, unit(4, "pt"))   # gap between the last panel and the legend
-    g <- gtable::gtable_add_rows(g, unit(legend_height, "in"))
-    g <- gtable::gtable_add_grob(g, leg, t = nrow(g), l = 1, r = ncol(g),
-                                 clip = "off", name = "stack-legend")
+    if (legend_side == "right") {
+      # beside the panel rows, centred on them
+      panel_rows <- range(g$layout$t[grepl("^panel", g$layout$name)])
+      g <- gtable::gtable_add_cols(g, unit(4, "pt"))   # gap between the strips and the legend
+      g <- gtable::gtable_add_cols(g, unit(fixed_width(leg), "in"))
+      g <- gtable::gtable_add_grob(g, leg, t = panel_rows[1], b = panel_rows[2], l = ncol(g),
+                                   clip = "off", name = "stack-legend")
+    } else {
+      if (is.null(legend_height)) legend_height <- fixed_height(leg)
+      g <- gtable::gtable_add_rows(g, unit(4, "pt"))   # gap between the last panel and the legend
+      g <- gtable::gtable_add_rows(g, unit(legend_height, "in"))
+      g <- gtable::gtable_add_grob(g, leg, t = nrow(g), l = 1, r = ncol(g),
+                                   clip = "off", name = "stack-legend")
+    }
   }
   g$respect <- TRUE
   g
@@ -282,6 +379,14 @@ fixed_height <- function(g) {
   sum(grid::convertHeight(h, "in", valueOnly = TRUE))
 }
 
+# Total width (in) of the non-null columns of a gtable
+fixed_width <- function(g) {
+  ragg::agg_png(tempfile(fileext = ".png"))
+  on.exit(grDevices::dev.off())
+  w <- g$widths[grid::unitType(g$widths) != "null"]
+  sum(grid::convertWidth(w, "in", valueOnly = TRUE))
+}
+
 stack_height <- function(g, width) {
   ragg::agg_png(tempfile(fileext = ".png"))
   on.exit(grDevices::dev.off())
@@ -289,6 +394,57 @@ stack_height <- function(g, width) {
   fixed <- \(u, conv) sum(conv(u[!is_null(u)], "in", valueOnly = TRUE))
   w_null <- (width - fixed(g$widths, grid::convertWidth)) / sum(as.numeric(g$widths[is_null(g$widths)]))
   fixed(g$heights, grid::convertHeight) + w_null * sum(as.numeric(g$heights[is_null(g$heights)]))
+}
+
+# Width (in) a stack_panels() column takes up at a given height (in): the converse of
+# stack_height(). A legend wider than the panels counts, since it spills out to both sides.
+stack_width <- function(g, height) {
+  ragg::agg_png(tempfile(fileext = ".png"))
+  on.exit(grDevices::dev.off())
+  is_null <- \(u) grid::unitType(u) == "null"
+  fixed <- \(u, conv) sum(conv(u[!is_null(u)], "in", valueOnly = TRUE))
+  h_null <- (height - fixed(g$heights, grid::convertHeight)) / sum(as.numeric(g$heights[is_null(g$heights)]))
+  w <- fixed(g$widths, grid::convertWidth) + h_null * sum(as.numeric(g$widths[is_null(g$widths)]))
+  leg <- g$grobs[g$layout$name == "stack-legend"]
+  if (length(leg)) w <- max(w, grid::convertWidth(gtable::gtable_width(leg[[1]]), "in", valueOnly = TRUE))
+  w
+}
+
+# Put stack_panels() columns side by side in a row `height` in tall, each at its own width
+# and `gap` in apart. (pg() would give each an equal cell, and a stack too tall to fill its
+# cell's width leaves the spare width between the panels.) Each panel letter gets a
+# `label_w` in column left of its stack. Falls back to equal cells when the stacks don't fit.
+#   align: where the row's spare width goes
+#     "edges":  into the gaps, so the first stack starts at the left edge and the last ends
+#               at the right edge, in line with full-width rows above or below
+#     "center": to the outer edges, so the stacks sit `gap` apart in the middle of the row
+#   pack_height() gives the row height at which there is no spare width at all.
+pack_stacks <- function(stacks, height, labels = NULL, width = FIG_W2, gap = 0.1, label_w = 0.12,
+                        align = c("edges", "center")) {
+  align <- match.arg(align)
+  w <- vapply(stacks, stack_width, numeric(1), height = height)
+  n <- length(stacks)
+  spare <- width - sum(w + label_w) - gap * (n - 1)
+  # pack_height() solves to ~0.001 in, so allow a hair of overlap before giving up
+  if (spare < -0.01) return(pg(plotlist = stacks, nrow = 1, labels = labels))
+  spare <- max(spare, 0)
+  outer <- if (align == "center" || n == 1) spare / 2 else 0
+  gap   <- gap + if (align == "edges" && n > 1) spare / (n - 1) else 0
+  cells <- lapply(seq_len(n), \(i) plot_grid(NULL, stacks[[i]], nrow = 1, rel_widths = c(label_w, w[i])))
+  gaps  <- rep(list(NULL), n - 1)
+  row   <- c(list(NULL), head(c(rbind(cells, c(gaps, list(NULL)))), -1), list(NULL))
+  rel   <- c(outer, head(c(rbind(w + label_w, c(rep(gap, n - 1), 0))), -1), outer)
+  lab   <- if (is.null(labels)) NULL else c("", head(c(rbind(labels, rep("", n))), -1), "")
+  pg(plotlist = row, nrow = 1, rel_widths = rel, labels = lab)
+}
+
+# Row height (in) at which pack_stacks() fills `width` exactly with `gap` between stacks:
+# give the row this height and the stacks span the full width with no spare space.
+pack_height <- function(stacks, width = FIG_W2, gap = 0.1, label_w = 0.12, range = c(0.5, FIG_HMAX)) {
+  n <- length(stacks)
+  f <- \(h) sum(vapply(stacks, stack_width, numeric(1), height = h)) + n * label_w +
+    gap * (n - 1) - width
+  uniroot(f, range, tol = 1e-3)$root
 }
 
 #re-set n rows/cols in faceted plots

@@ -180,19 +180,33 @@ sig_sex_dom <- readRDS("figs/ggobjs/sig_dom_B.rds")
 ```{r}
 # Fig 2: top row = A fan | B/C sex-difference trajectories;
 #        bottom row = D sex effect, E median dominance, F sigma dominance brain plots
-layout_fig2 <- function(fan, sexdiff, var, sex_brain, dom_brain, sig_brain) {
+layout_fig2 <- function(fan, sexdiff, var, sex_brain, dom_brain, sig_brain, fill = TRUE) {
   traj <- pg(sexdiff, var, ncol = 1, align = "v", axis = "lr", rel_heights = c(1, 1.1),
              labels = c("B", "C"))
   top <- pg(fan, traj, nrow = 1, rel_widths = c(1.2, 1), labels = c("A", ""))
 
   mf <- c("Female", "Male")
-  bottom <- pg(
-    brain_stack(sex_brain, legend = brain_legend(sex_brain[[2]], "bottom")),
-    brain_stack(dom_brain, legend = brain_legend(dom_brain[[2]], "bottom", end_labels = mf)),
-    brain_stack(sig_brain, legend = brain_legend(sig_brain[[2]], "bottom", end_labels = mf)),
-    nrow = 1, labels = c("D", "E", "F"))
-  list(plot = plot_grid(top, bottom, ncol = 1, rel_heights = c(2.6, 4.8)),
-       height = 7.8)
+  height <- 7.8
+  rel_heights <- c(2.6, 4.8)
+  # colorbars run up the right of each brain column (title along the bar, Female below,
+  # Male above), so D-F use the width a bottom legend would leave empty
+  side_legend <- function(brain, end_labels = NULL) {
+    brain_stack(brain, legend_side = "right",
+                legend = brain_legend(brain[[2]], "right", bar_length = 1.6,
+                                      end_labels = end_labels, title_position = "left"))
+  }
+  stacks <- list(side_legend(sex_brain), side_legend(dom_brain, mf), side_legend(sig_brain, mf))
+  # fill = TRUE: give D-F the height at which they span the full width with small gaps (the
+  #              top row gets the rest); FALSE: keep rel_heights and spread the spare width
+  #              into the gaps between D-F. Either way D and F line up with A and C above.
+  if (fill) {
+    h_bottom <- pack_height(stacks)
+    rel_heights <- c(height - h_bottom, h_bottom)
+  }
+  bottom <- pack_stacks(stacks, height = height * rel_heights[2] / sum(rel_heights),
+                        labels = c("D", "E", "F"))
+  list(plot = plot_grid(top, bottom, ncol = 1, rel_heights = rel_heights),
+       height = height)
 }
 fig2 <- layout_fig2(panels2$fan, panels2$sexdiff, panels2$var, sex_plt, sex_dom, sig_sex_dom)
 save_fig("fig2", fig2$plot, height = fig2$height)
@@ -275,8 +289,8 @@ cent_disagree_plt <- readRDS("figs/ggobjs/cent_disagree_bar_plt.rds")
 layout_fig5 <- function(dx_brain, boxplot, disagree, ncol = 2) {
   leg <- brain_legend(dx_brain[[1]], "right", bar_length = 1.2)
   # six columns make the subcortex row too short for "Subcortical" on one line
-  brain <- stack_panels(list(restyle(dx_brain[[1]], space = FALSE, base = BRAIN_THEME),
-                            relabel_facets(restyle(dx_brain[[2]], space = FALSE, base = BRAIN_THEME),
+  brain <- stack_panels(list(brain_panel(dx_brain[[1]]),
+                            relabel_facets(brain_panel(dx_brain[[2]]),
                                            c("Subcortical Vol" = "Subcort.\nVol"))))
   brain <- gtable::gtable_add_rows(brain, unit(6, "pt"), pos = 0)   # room for "A"
   brain <- gtable::gtable_add_rows(brain, unit(4, "pt"))            
