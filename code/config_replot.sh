@@ -8,6 +8,7 @@
 data_path=./data
 config_path=./code/config_files
 pheno_lists=./pheno_lists
+sim_df=$(realpath $data_path/v3_full_sim.rds) #shared sim grid for plotting (built in lbcc_eda.Rmd)
 
 while [[ "$#" -gt 0 ]]; do
   case "$1" in
@@ -110,8 +111,8 @@ do
       #write
       if [ ${#matches[@]} -eq 1 ]; then
         mod="${matches[0]}"
-        # tab-delimited: csv, model, traintest, split, total, save_path
-        echo -e "$file\t$mod\t$train_test\t$total\t$split\t$save_path" >> "$config_file"
+        # tab-delimited: csv, model, traintest, total, split, save_path, sim_df
+        echo -e "$file\t$mod\t$train_test\t$total\t$split\t$save_path\t$sim_df" >> "$config_file"
       elif [ ${#matches[@]} -eq 0 ]; then
         echo "Warning: No matching model found in '$save_dir' for '$pheno_line'" >&2
       else
