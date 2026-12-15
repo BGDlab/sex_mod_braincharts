@@ -4,7 +4,7 @@
 #reads .git directly (no git call), so it works for any user and on nodes without git
 #usage: source $BASE/code/check_branch.sh
 
-EXPECTED_BRANCH=sex_pvc
+EXPECTED_BRANCH=main
 
 gitdir=$BASE/.git
 if [[ -f $gitdir ]]; then
