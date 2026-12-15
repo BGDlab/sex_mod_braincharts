@@ -79,7 +79,7 @@ Rscript -e '
   data.table::fwrite(df, a[6])
   phenos <- trimws(readLines(a[1], warn = FALSE))
   phenos <- phenos[nzchar(phenos)]
-  keep <- drop_unmodeled(intersect(phenos, names(df)), a[7])
+  keep <- drop_tbv_if_total(intersect(phenos, names(df)), a[7])
   writeLines(keep, a[3])
   cat(length(keep), "/", length(phenos), " phenotypes found in ", a[2], "\n", sep = "")
 ' "$ALL_PHENOS" "$DF" "$WORK_DIR/phenos.txt" "$SCRIPT_DIR/oos_reference_scores_helper_funs.R" "$REF_DATA" "$DF_COPY" "$TOTAL"

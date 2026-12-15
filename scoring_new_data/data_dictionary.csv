@@ -217,6 +217,7 @@ SUBC.Left.Hippocampus,numeric,volume of subcortical structure as defined by Free
 SUBC.Left.Amygdala,numeric,volume of subcortical structure as defined by FreeSurfer,mm^3,,NA
 SUBC.Left.Accumbens.area,numeric,volume of subcortical structure as defined by FreeSurfer,mm^3,,NA
 SUBC.Left.VentralDC,numeric,volume of subcortical structure as defined by FreeSurfer,mm^3,,NA
+SUBC.Left.Inf.Lat.Vent,numeric,volume of subcortical structure as defined by FreeSurfer,mm^3,,NA
 SUBC.Right.Cerebellum.White.Matter,numeric,volume of subcortical structure as defined by FreeSurfer,mm^3,,NA
 SUBC.Right.Cerebellum.Cortex,numeric,volume of subcortical structure as defined by FreeSurfer,mm^3,,NA
 SUBC.Right.Thalamus.Proper,numeric,volume of subcortical structure as defined by FreeSurfer,mm^3,,NA
@@ -228,6 +229,7 @@ SUBC.Right.Amygdala,numeric,volume of subcortical structure as defined by FreeSu
 SUBC.Right.Accumbens.area,numeric,volume of subcortical structure as defined by FreeSurfer,mm^3,,NA
 SUBC.Right.VentralDC,numeric,volume of subcortical structure as defined by FreeSurfer,mm^3,,NA
 SUBC.Right.Lateral.Ventricle,numeric,volume of subcortical structure as defined by FreeSurfer,mm^3,,NA
+SUBC.Right.Inf.Lat.Vent,numeric,volume of subcortical structure as defined by FreeSurfer,mm^3,,NA
 SUBC.CC_Posterior,numeric,volume of subcortical structure as defined by FreeSurfer,mm^3,,NA
 SUBC.CC_Mid_Posterior,numeric,volume of subcortical structure as defined by FreeSurfer,mm^3,,NA
 SUBC.CC_Central,numeric,volume of subcortical structure as defined by FreeSurfer,mm^3,,NA

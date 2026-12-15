@@ -103,16 +103,12 @@ parse_args <- function(argv) {
   opts
 }
 
-#phenotypes with no total-corrected model (TBV isn't corrected for itself)
-no_total_model <- c("TBV")
-
-#drop phenotypes that have no model for this --total setting
-drop_unmodeled <- function(phenos, total) {
-  if (!toupper(as.character(total)) %in% c("TRUE", "T")) return(phenos)
-  skip <- intersect(phenos, no_total_model)
-  if (length(skip) > 0)
-    message("skipping ", paste(skip, collapse = ", "), ": no total-corrected model")
-  setdiff(phenos, skip)
+#TBV has no total-corrected model (it would be corrected for itself), so drop it with --total TRUE.
+#`total` may be the raw --total value (submit_oos_reference_scores.sh), e.g. "true" or "T"
+drop_tbv_if_total <- function(phenos, total) {
+  if (!toupper(total) %in% c("TRUE", "T") || !"TBV" %in% phenos) return(phenos)
+  message("skipping TBV: no total-corrected model")
+  setdiff(phenos, "TBV")
 }
 
 #construct filename
@@ -247,8 +243,11 @@ add_sex_effect <- function(d) {
 #  list(mask = logical, one per row of df, or NULL; ext = data.frame of external reference rows, or NULL)
 #a condition is evaluated once on the full df; NAs in it are only an error for rows that get scored
 resolve_ref <- function(ref_data, df) {
+  #no refdata
   if (is.null(ref_data)) return(list(mask = NULL, ext = NULL))
+  #refdata is a separate dataframe
   if (is.data.frame(ref_data)) return(list(mask = NULL, ext = ref_data))
+  #logical on condition defined by ref_data
   mask <- eval(str2lang(ref_data), df, globalenv())
   if (!is.logical(mask) || length(mask) != nrow(df))
     stop("--ref_data condition \"", ref_data, "\" must give TRUE/FALSE for every row of --df",
@@ -341,7 +340,7 @@ batch_moments <- function(m, batch) {
   out <- character(0)
   for (p in m$parameters) {
     fo <- m[[paste0(p, ".formula")]]
-    if (is.null(fo) || !batch %in% all.vars(fo)) next
+    if (is.null(fo) || !batch %in% all.vars(fo)) next #no batch term in moment, skip
     labs <- attr(stats::terms(fo), "term.labels")
     labs <- labs[vapply(labs, function(l) batch %in% all.vars(str2lang(l)), logical(1))]
     bad  <- labs[!(labs == batch | vapply(labs, is_random_batch, logical(1), batch = batch))]
@@ -404,16 +403,19 @@ score_rows <- function(m, d, pheno, batch, ref_mask = NULL, ref_ext = NULL, min_
 
   known  <- known_batches(m, batch)
   in_idx <- which(site %in% known)
+  #score centiles from in-sample batches
   if (length(in_idx) > 0) {
     par <- gamlssTools::predict_params(m, d[in_idx, , drop = FALSE], type = "response")
     cent[in_idx] <- family_centiles(fam, y[in_idx], par)
   }
 
+  #ID new batches
   new_batches <- setdiff(unique(site), known)
   if (length(new_batches) > 0) {
-    adj <- batch_moments(m, batch)
+    adj <- batch_moments(m, batch) #which moments to re-estimate
     check_links(m)
   }
+  #loop over
   for (b in new_batches) {
     b_idx <- which(site == b)
     ref_rows <- if (!is.null(ref_ext)) {
@@ -431,8 +433,9 @@ score_rows <- function(m, d, pheno, batch, ref_mask = NULL, ref_ext = NULL, min_
     cent[b_idx] <- tryCatch({
       new_rows <- d[b_idx, , drop = FALSE]
       params <- list(new = gamlssTools::predict_params(m, new_rows, drop.term = batch))
-      if (!is.null(ref_rows))
+      if (!is.null(ref_rows)){
         params$ref <- gamlssTools::predict_params(m, ref_rows, drop.term = batch)
+      }
       cb <- gamlss2charts::predict_score(params, newdata = new_rows, refdata = ref_rows,
                                          feat = pheno, family = fam, type = "cent",
                                          adjust = TRUE, which.params = adj, scale = "link")
@@ -446,7 +449,7 @@ score_rows <- function(m, d, pheno, batch, ref_mask = NULL, ref_ext = NULL, min_
     })
   }
 
-  #don't let centile = 1 or 0 (for z-scores), as gamlssTools::score_centiles() does
+  #don't let centile = 1 or 0 (undef z scores)
   cent[!is.na(cent) & cent == 1] <- 0.99999999999999994 #largest number w/o rounding to 1
   cent[!is.na(cent) & cent == 0] <- 0.0000000000000000000000001
   cent
