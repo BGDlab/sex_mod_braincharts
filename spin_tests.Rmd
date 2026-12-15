@@ -140,7 +140,7 @@ cc_metrics <- list(
   dom_diff = spin_metric(function(x, y) {
     if (!any(x) || all(x)) NA_real_ else mean(y[x]) - mean(y[!x])
   }, "two.sided"))
-#corr between case-control diff d and cent
+#corr between case-control RESI and cent
 cc_metrics$spearman <- spin_metric_cor("spearman")
 cc_comparisons <- tribble(~x,       ~y,                   ~metric,
                           "dx_sig", "cent_dom_class_sig", "male_share",
@@ -272,10 +272,10 @@ add to the case-control maps and test:
 
 - `dom_diff`: mean sex difference at the case age in disease-significant regions minus the rest
   (positive = disease regions more male-biased at that age).
-- Spearman between d and the sex difference at the case age across all regions, no thresholds
+- Spearman between case-control RESI and the sex difference at the case age across all regions, no thresholds
   (positive = larger case-control effects, either direction, where males are larger at that age).
 - the same two tests with `sigmadiff_at_age` (log M/F CV at the case age): positive = disease
-  regions / larger d where males are more variable at that age.
+  regions / larger RESI where males are more variable at that age.
 
 ```{r}
 cc_age_maps <- cc_maps %>%
