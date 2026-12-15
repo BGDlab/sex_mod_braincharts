@@ -87,9 +87,13 @@ subtitle_text <- if (length(total_var) == 1) {
 }
 
 #AXIS OPTIONS: same log-age model, two displays
+#linear axis as in reformat_x() (code/fig_specs.R): Birth + decades, no "Conception" tick, which sits
+#on top of "Birth" on a 0-100 year scale (gamlssTools' "lifespan_fetal" draws both)
+yrs <- seq(0, 100, by = 10)
+linear_x <- scale_x_continuous(breaks = yrs * 365.25 + 280, labels = c("Birth", yrs[-1]))
 axis_opts <- list(
-  log    = list(x_axis = "log_lifespan_fetal", x_scale = NULL,                birth = log10(280)),
-  linear = list(x_axis = "lifespan_fetal",     x_scale = function(x) 10^x, birth = 280)
+  log    = list(x_axis = "log_lifespan_fetal", x_scale = NULL,                birth = log10(280), x_fmt = NULL),
+  linear = list(x_axis = "custom",             x_scale = function(x) 10^x, birth = 280,        x_fmt = linear_x)
 )
 
 make_fan <- function(opt){
@@ -107,6 +111,7 @@ make_fan <- function(opt){
                    remove_point_effect = if (pt_show && length(resid_terms) > 0) resid_terms else NULL,
                    x_axis = opt$x_axis,
                    x_scale = opt$x_scale) +
+    opt$x_fmt +
     theme_linedraw() +
     scale_color_manual(name = "Sex",
                        values = c('0' = "#c05f0d", '1' = "#38688D"),
