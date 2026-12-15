@@ -316,6 +316,156 @@ get lowest p fdr
 min(min(cc_spin_out$p_adj, na.rm=T), min(cc_age_out$p_adj, na.rm=T))
 ```
 
+#Supplemental Figure
+
+Forest plot of every case-control vs sex-difference test above: observed value (point) against the
+middle 95% of its spin null (gray bar), one column per test. A = median maps, B = variability maps.
+Needs `cc_spin` and `cc_age_spin` with `keep_null = TRUE`.
+
+```{r}
+source("code/fig_specs.R")   # theme_fig(), pg(), save_fig(), FIG_* / TXT_PT sizes
+
+spin_cat_labels <- c("Regional CT" = "CT", "Regional SA" = "SA", "Regional Vol" = "Volume")
+spin_split_lab  <- c(A = "Split A", B = "Split B")
+
+# ---- figure data: one row per test ----
+# z = (obs - null mean) / null sd: every metric is oriented so positive = toward male
+#   male_share: more male- than female-biased regions among dx-significant ones
+#   dom_diff:   dx-significant regions more male-biased than the rest
+#   spearman:   higher (signed) case-control RESI where males are larger / more variable
+spin_fig_df <- function(cc_spin, cc_age_spin) {
+  stopifnot("null" %in% names(cc_spin), "null" %in% names(cc_age_spin))   # need keep_null = TRUE
+  bind_rows(mutate(cc_spin, timing = "lifespan"),
+            mutate(cc_age_spin, timing = "case age")) %>%
+    mutate(
+      map = factor(if_else(grepl("sigma", y), "Variability", "Median"),
+                   levels = c("Median", "Variability")),
+      test = dplyr::recode(metric, male_share = "Male share", dom_diff = "Dx regions − rest",
+                    spearman = "ρ with RESI"),
+      row = factor(paste0(test, " (", timing, ")"),
+                   levels = rev(c("Male share (lifespan)", "Dx regions − rest (lifespan)",
+                                  "ρ with RESI (lifespan)", "Dx regions − rest (case age)",
+                                  "ρ with RESI (case age)"))),
+      dx_tested = factor(dx_tested, levels = dx_levels),
+      z = (obs - null_mean) / null_sd,
+      null_lo = map_dbl(null, \(v) if (length(v)) quantile(v, 0.025, na.rm = TRUE) else NA),
+      null_hi = map_dbl(null, \(v) if (length(v)) quantile(v, 0.975, na.rm = TRUE) else NA)) %>%
+    dplyr::select(-null)
+}
+
+# ---- forest plot: one column per test (own x axis), rows = phenotype ----
+# A = median maps, B = variability maps. Reference line: 0 (no difference / no correlation),
+# 0.5 for male share (equal M/F counts).
+
+# Column headings (two lines; directions go in the legend). They name the map (median vs
+# variability), so each panel gets its own set.
+forest_cols <- function(which_map) {
+  diff <- if (which_map == "Median") "sex difference" else "variability difference"
+  share <- "Male share of\nsex-biased dx regions"
+  dom   <- paste0("Dx regions − others:\nmean ", diff)
+  rho   <- paste0("Spearman ρ:\nRESI vs ", diff)
+  c("Male share (lifespan)"              = share,
+    "Dx regions − rest (lifespan)"  = dom,
+    "ρ with RESI (lifespan)"        = rho,
+    "Dx regions − rest (case age)"  = dom,
+    "ρ with RESI (case age)"        = rho)
+}
+
+# One forest panel: the tests of one map at one timing ("lifespan" or "case age")
+plot_spin_forest_tests <- function(df, which_map, which_timing, y_axis = TRUE, row_strips = TRUE) {
+  cols <- forest_cols(which_map)
+  d <- df %>%
+    dplyr::filter(map == which_map, timing == which_timing) %>%
+    mutate(col = factor(cols[as.character(row)], levels = unique(cols)),
+           sig = factor(case_when(is.na(p_spin) ~ NA_character_,
+                                  sig_fdr ~ "FDR < .05",
+                                  p_spin < 0.05 ~ "p_spin < .05",
+                                  TRUE ~ "n.s."),
+                        levels = c("n.s.", "p_spin < .05", "FDR < .05")))
+  ref <- distinct(d, col, metric) %>% mutate(ref = if_else(metric == "male_share", 0.5, 0))
+  untested <- dplyr::filter(d, is.na(p_spin)) %>% left_join(ref, by = c("col", "metric"))
+  dodge <- position_dodge(width = 0.7)
+  ggplot(d, aes(y = dx_tested, group = cv_sample)) +
+    geom_vline(data = ref, aes(xintercept = ref), colour = "gray60", linewidth = LINE_MIN) +
+    geom_linerange(aes(xmin = null_lo, xmax = null_hi), position = dodge,
+                   colour = "gray82", linewidth = 1.8, na.rm = TRUE) +
+    geom_point(aes(x = obs, shape = cv_sample, fill = sig), position = dodge, size = 1.3,
+               stroke = 0.4, na.rm = TRUE) +
+    geom_point(data = untested, aes(x = ref), shape = 4, position = dodge, size = 0.9,
+               stroke = 0.4, colour = "gray45") +
+    facet_grid(rows = vars(pheno_cat), cols = vars(col), scales = "free_x",
+               labeller = labeller(pheno_cat = spin_cat_labels)) +
+    scale_y_discrete(limits = rev) +
+    scale_x_continuous(n.breaks = 4, labels = \(x) sub("-", "−", format(x, drop0trailing = TRUE))) +
+    scale_shape_manual(values = c(A = 21, B = 24), labels = spin_split_lab, name = NULL) +
+    scale_fill_manual(values = c("n.s." = "white", "p_spin < .05" = "gray55", "FDR < .05" = "black"),
+                      name = NULL, drop = FALSE, na.translate = FALSE) +
+    guides(fill = guide_legend(override.aes = list(shape = 21)),
+           shape = guide_legend(override.aes = list(fill = "white"))) +
+    labs(x = NULL, y = NULL) +
+    theme_fig() +
+    theme(legend.position = "bottom",
+          strip.text.x = element_text(size = TXT_PT - 1.5, lineheight = 0.9, vjust = 0),
+          axis.text.x = element_text(size = TXT_PT - 2),
+          axis.text.y = if (y_axis) element_text() else element_blank(),
+          strip.text.y = if (row_strips) element_text() else element_blank(),
+          panel.spacing.x = unit(14, "pt"),
+          panel.grid.major.y = element_blank(),
+          panel.grid.minor.x = element_blank(),
+          plot.margin = margin(2, 4, 2, 4))
+}
+
+# A heading with a rule under it, spanning the columns it covers (x0-x1 of its cell)
+group_heading <- function(text, x0 = 0, x1 = 1, size = TXT_PT - 0.5, bold = FALSE) {
+  ggdraw() +
+    draw_label(text, x = (x0 + x1) / 2, y = 0.62, size = size, fontfamily = FIG_FONT,
+               fontface = if (bold) "bold" else "plain") +
+    draw_line(x = c(x0, x1), y = c(0.12, 0.12), linewidth = LINE_MIN * 2, colour = "gray40")
+}
+
+# One map: lifespan tests (3 columns, with the dx labels) | case-age tests (2 columns, with the
+# phenotype strips), each under its own heading
+forest_map_panel <- function(df, which_map, title, widths = c(4.25, 2.95)) {
+  plots <- plot_grid(
+    plot_spin_forest_tests(df, which_map, "lifespan", row_strips = FALSE) +
+      theme(legend.position = "none", plot.margin = margin(2, 12, 2, 4)),
+    plot_spin_forest_tests(df, which_map, "case age", y_axis = FALSE) +
+      theme(legend.position = "none"),
+    nrow = 1, align = "h", axis = "tb", rel_widths = widths)
+  # rules start right of the dx labels / stop left of the phenotype strips
+  heads <- plot_grid(group_heading("Across the lifespan", 0.1, 0.99),
+                     group_heading("At median case age", 0.02, 0.93),
+                     nrow = 1, rel_widths = widths)
+  title_row <- ggdraw() + draw_label(title, x = 0.02, hjust = 0, size = TXT_PT,
+                                     fontface = "bold", fontfamily = FIG_FONT)
+  plot_grid(title_row, heads, plots, ncol = 1, rel_heights = c(0.07, 0.07, 1))
+}
+
+# The whole figure: A = median maps, B = variability maps, shared legend, key line.
+# Save at FIG_W2 x 7.2 in.
+plot_spin_forest_all <- function(df) {
+  # one legend for both panels, from the median tests (the variability ones may have no
+  # significant points to draw keys from)
+  leg <- cowplot::get_legend(plot_spin_forest_tests(df, "Median", "lifespan"))
+  panels <- pg(
+    forest_map_panel(df, "Median", "Sex difference in median (M − F)"),
+    forest_map_panel(df, "Variability", "Sex difference in variability (log M/F coefficient of variation)"),
+    leg,
+    ncol = 1, rel_heights = c(1, 1, 0.05), labels = c("A", "B", ""))
+  key <- ggdraw() +
+    draw_label(paste("Points: observed value.  Gray bars: middle 95% of the spin null.",
+                     " ×: not tested (no dx-significant or sex-biased regions)."),
+               size = TXT_PT - 1.5, fontfamily = FIG_FONT, x = 0.01, hjust = 0)
+  plot_grid(panels, key, ncol = 1, rel_heights = c(1, 0.025))
+}
+```
+
+```{r}
+spin_fig_data <- spin_fig_df(cc_spin, cc_age_spin)
+spin_fig <- plot_spin_forest_all(spin_fig_data)
+save_fig("supp_spin_forest_all", spin_fig, height = 7.2, dir = "figs/supplement")
+```
+
 #Check
 
 `spin_test()` with `alternative = "auto"` should reproduce `perm.sphere.p()` (it differs only on
