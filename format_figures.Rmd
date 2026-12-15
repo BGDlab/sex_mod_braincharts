@@ -180,33 +180,31 @@ sig_sex_dom <- readRDS("figs/ggobjs/sig_dom_B.rds")
 ```{r}
 # Fig 2: top row = A fan | B/C sex-difference trajectories;
 #        bottom row = D sex effect, E median dominance, F sigma dominance brain plots
-layout_fig2 <- function(fan, sexdiff, var, sex_brain, dom_brain, sig_brain, fill = TRUE) {
+layout_fig2 <- function(fan, sexdiff, var, sex_brain, dom_brain, sig_brain, fill = TRUE,
+                        top_height = 2.74) {
   traj <- pg(sexdiff, var, ncol = 1, align = "v", axis = "lr", rel_heights = c(1, 1.1),
              labels = c("B", "C"))
   top <- pg(fan, traj, nrow = 1, rel_widths = c(1.2, 1), labels = c("A", ""))
 
   mf <- c("Female", "Male")
-  height <- 7.8
-  rel_heights <- c(2.6, 4.8)
-  # colorbars run up the right of each brain column (title along the bar, Female below,
-  # Male above), so D-F use the width a bottom legend would leave empty
+  # colorbars run up the right of each brain column (title above, wrapped to keep the
+  # column narrow; Female below the bar, Male above), so D-F use the width a bottom legend
+  # would leave empty
   side_legend <- function(brain, end_labels = NULL) {
     brain_stack(brain, legend_side = "right",
                 legend = brain_legend(brain[[2]], "right", bar_length = 1.6,
-                                      end_labels = end_labels, title_position = "left"))
+                                      end_labels = end_labels, title_width = 10))
   }
   stacks <- list(side_legend(sex_brain), side_legend(dom_brain, mf), side_legend(sig_brain, mf))
-  # fill = TRUE: give D-F the height at which they span the full width with small gaps (the
-  #              top row gets the rest); FALSE: keep rel_heights and spread the spare width
-  #              into the gaps between D-F. Either way D and F line up with A and C above.
-  if (fill) {
-    h_bottom <- pack_height(stacks)
-    rel_heights <- c(height - h_bottom, h_bottom)
-  }
-  bottom <- pack_stacks(stacks, height = height * rel_heights[2] / sum(rel_heights),
-                        labels = c("D", "E", "F"))
-  list(plot = plot_grid(top, bottom, ncol = 1, rel_heights = rel_heights),
-       height = height)
+  # top_height: A-C row (in)
+  # fill = TRUE: D-F get the height at which they span the full width with small gaps, and the
+  #              figure is only as tall as the two rows need;
+  #       FALSE: D-F get the rest of a 7.8 in figure, and the spare width goes into the gaps.
+  # Either way D and F line up with A and C above.
+  h_bottom <- if (fill) pack_height(stacks) else FIG_HMAX - top_height
+  bottom <- pack_stacks(stacks, height = h_bottom, labels = c("D", "E", "F"))
+  list(plot = plot_grid(top, bottom, ncol = 1, rel_heights = c(top_height, h_bottom)),
+       height = top_height + h_bottom)
 }
 fig2 <- layout_fig2(panels2$fan, panels2$sexdiff, panels2$var, sex_plt, sex_dom, sig_sex_dom)
 save_fig("fig2", fig2$plot, height = fig2$height)

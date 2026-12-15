@@ -150,11 +150,31 @@ outline_key <- function(sig_fdr, sig, key) {
 
 # Rebuild a brain plot's fill legend from one of its panels so it gets the figure text sizes
 # (the saved legend grobs were made at ggplot's default 11 pt and can't be restyled).
-#   end_labels: e.g. c("Female", "Male"): colorbar gets 3 ticks (low, middle, high) and the
-#               labels go in italics left and right of the bar (horizontal bars only)
+#   end_labels:  e.g. c("Female", "Male"): colorbar gets 3 ticks (low, middle, high) and the
+#                labels go in italics at the low and high ends of the bar (left and right of
+#                a horizontal bar, below and above a vertical one)
+#   title_width: wrap the legend title to lines of about this many characters, e.g. to keep
+#                a title above a vertical bar from widening the legend
 brain_legend <- function(panel, position = c("bottom", "right"), bar_length = 1.3,
-                         end_labels = NULL, nrow = NULL, title_position = "top") {
+                         end_labels = NULL, nrow = NULL, title_position = "top",
+                         title_width = NULL) {
   position <- match.arg(position)
+  if (!is.null(title_width)) {
+    # the title is the fill scale's name if it has one (plot_cv_brain() sets it there),
+    # otherwise the plot's fill label
+    fill_sc <- panel$scales$get_scales("fill")
+    title <- if (!is.null(fill_sc) && is.character(fill_sc$name)) fill_sc$name else ggplot2::get_labs(panel)$fill
+    if (is.character(title)) {
+      wrapped <- paste(strwrap(title, title_width), collapse = "\n")
+      if (!is.null(fill_sc) && is.character(fill_sc$name)) {
+        fill_sc <- fill_sc$clone()
+        fill_sc$name <- wrapped
+        panel <- suppressMessages(panel + fill_sc)
+      } else {
+        panel <- panel + labs(fill = wrapped)
+      }
+    }
+  }
   horiz <- position == "bottom"
   sc <- panel$scales$get_scales("fill")
   continuous <- inherits(sc, "ScaleContinuous")
