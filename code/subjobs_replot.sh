@@ -9,6 +9,7 @@
 #SBATCH --error=/mnt/isilon/bgdlab_processing/Margaret/sex_mod_pvc/code/jobfiles/cv_plot/R-%A_%a.err
 
 BASE=/mnt/isilon/bgdlab_processing/Margaret/sex_mod_pvc
+source $BASE/code/check_branch.sh
 
 CONFIGFN=$1
 
@@ -22,6 +23,7 @@ TRAINTEST=$(awk -v ArrayTaskID=$SLURM_ARRAY_TASK_ID '$1==ArrayTaskID {print $4}'
 TOTAL=$(awk     -v ArrayTaskID=$SLURM_ARRAY_TASK_ID '$1==ArrayTaskID {print $5}' $CONFIGFN )
 SPLIT=$(awk     -v ArrayTaskID=$SLURM_ARRAY_TASK_ID '$1==ArrayTaskID {print $6}' $CONFIGFN )
 SAVE_PATH=$(awk -v ArrayTaskID=$SLURM_ARRAY_TASK_ID '$1==ArrayTaskID {print $7}' $CONFIGFN )
+SIMDF=$(awk     -v ArrayTaskID=$SLURM_ARRAY_TASK_ID '$1==ArrayTaskID {print $8}' $CONFIGFN )
 
 echo "DF: $DF"
 echo "MODEL: $MODEL"
@@ -29,10 +31,11 @@ echo "TRAIN/TEST: $TRAINTEST"
 echo "TOTAL: $TOTAL"
 echo "SPLIT: $SPLIT"
 echo "SAVE PATH: $SAVE_PATH"
+echo "SIM DF: $SIMDF"
 
 #------------------
 
-SINGULARITY_IMAGE="$BASE/containers/r_gamlss_0.2.14.sif"
+SINGULARITY_IMAGE="$BASE/containers/r_gamlss_0.3.0.sif"
 
 script=$BASE/code/replot_centiles.R
 
@@ -41,7 +44,7 @@ echo "SCRIPT: $script"
 singularity run --cleanenv \
     -B $BASE \
     $SINGULARITY_IMAGE \
-    Rscript $script $DF $MODEL $TRAINTEST $TOTAL $SPLIT $SAVE_PATH
+    Rscript $script $DF $MODEL $TRAINTEST $TOTAL $SPLIT $SAVE_PATH $SIMDF
 
 
 # Done!

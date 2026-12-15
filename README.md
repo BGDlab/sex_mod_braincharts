@@ -191,9 +191,29 @@ sbatch --array=1-6 code/subjobs_centile_test.sh ./code/config_files/cv_mods_tota
 
 ## Figures
 Main manuscript figures were assembled using `format_figures.Rmd`, with journal specs and shared layouts in `code/fig_specs.R`.
-Nicely formatted centile fan plots were created using: `code/config_replot.sh` (`--total`, `--log_age`, `--train_test TRAIN/TEST`), `code/replot_centiles.R`, `code/subjobs_replot.sh`. 
-These plots, together with the sex bias trajectories in median and variability for each phenotype, were compiled into a single supplemental PDF using `code/plot_all_phenotypes_combined.R`, 
-submitted with `code/subjob_plot_all_phenotypes_combined.sh` (train/test comparison pages followed by sex-difference trajectory pages).
+### Supplemental PDFs
+1. Replot centile fans: `code/config_replot.sh`, `code/replot_centiles.R`, `code/subjobs_replot.sh`. Each job writes the
+same log-age model on a log-scaled and a linear age axis (`<pheno>_<TRAIN|TEST>_<log|linear>_plot.png` in each model dir's `replot/`).
+Uncorrected models show data points with site and FreeSurfer version residualized; total-corrected models show no points.
+Fans are drawn on the shared sim grid (`data/v3_full_sim.rds`, trimmed to each split's age range), so the total-size covariate
+is held at its full-sample mean.
+```
+for total in FALSE TRUE; do for tt in TRAIN TEST; do
+  ./code/config_replot.sh --total $total --log_age TRUE --train_test $tt
+  for split in A B; do
+    cfg=./code/config_files/cv_sample_${split}_total${total}_logAgeTRUE_${tt}_replot_config.txt
+    sbatch --array=1-$(wc -l < $cfg) code/subjobs_replot.sh $cfg
+  done
+done; done
+```
+2. Compile PDFs (array of 5 tasks): `code/compile_supp_pdfs.R`, `code/subjob_compile_supp_pdfs.sh`. Fan pages show one phenotype
+each: train A | test B on top, train B | test A below. Set `SUPP_PDF_N=3` to check the layout on the first few phenotypes.
+```
+sbatch code/subjob_compile_supp_pdfs.sh
+```
+Outputs in `figs/supp_pdfs/`: `centile_fans_logAge.pdf`, `centile_fans_logAge_totalCorrected.pdf`, `centile_fans_linearAge.pdf`,
+`centile_fans_linearAge_totalCorrected.pdf`, and `sex_diff_trajectories.pdf` (sex differences in median and variability,
+total-corrected test models, one line per split).
 
 Other scripts used for plotting, formatting, and viewing figures are `code/grab_pngs.R`, `code/plot_cv_brain.R`, and `code/subjob_grab_pngs.sh`. Figures for presentations are in `presentation_figs.Rmd`.
 
