@@ -103,16 +103,12 @@ parse_args <- function(argv) {
   opts
 }
 
-#phenotypes with no total-corrected model (TBV isn't corrected for itself)
-no_total_model <- c("TBV")
-
-#drop phenotypes that have no model for this --total setting
-drop_unmodeled <- function(phenos, total) {
-  if (!toupper(as.character(total)) %in% c("TRUE", "T")) return(phenos)
-  skip <- intersect(phenos, no_total_model)
-  if (length(skip) > 0)
-    message("skipping ", paste(skip, collapse = ", "), ": no total-corrected model")
-  setdiff(phenos, skip)
+#TBV has no total-corrected model (it would be corrected for itself), so drop it with --total TRUE.
+#`total` may be the raw --total value (submit_oos_reference_scores.sh), e.g. "true" or "T"
+drop_tbv_if_total <- function(phenos, total) {
+  if (!toupper(total) %in% c("TRUE", "T") || !"TBV" %in% phenos) return(phenos)
+  message("skipping TBV: no total-corrected model")
+  setdiff(phenos, "TBV")
 }
 
 #construct filename
@@ -235,34 +231,56 @@ check_model_remote <- function(model_dir, pheno_list, total, model_ref,
        call. = FALSE)
 }
 
-#numeric training ranges, recovered from the model's pb() smoothers
+#sex coding used by the models: pvc(logAge_days, by = sexEffect) with sexEffect = -1 female / +1 male
+#(matches SEX_SPECIAL_TERM in code/gamlss_fit_funs.R)
+add_sex_effect <- function(d) {
+  if (is.null(d) || !"sexMale" %in% names(d)) return(d)
+  d$sexEffect <- 2 * d$sexMale - 1
+  d
+}
+
+#rows that define the reference group for batch offsets, from --ref_data:
+#  list(mask = logical, one per row of df, or NULL; ext = data.frame of external reference rows, or NULL)
+#a condition is evaluated once on the full df; NAs in it are only an error for rows that get scored
+resolve_ref <- function(ref_data, df) {
+  #no refdata
+  if (is.null(ref_data)) return(list(mask = NULL, ext = NULL))
+  #refdata is a separate dataframe
+  if (is.data.frame(ref_data)) return(list(mask = NULL, ext = ref_data))
+  #logical on condition defined by ref_data
+  mask <- eval(str2lang(ref_data), df, globalenv())
+  if (!is.logical(mask) || length(mask) != nrow(df))
+    stop("--ref_data condition \"", ref_data, "\" must give TRUE/FALSE for every row of --df",
+         call. = FALSE)
+  list(mask = mask, ext = NULL)
+}
+
+#numeric training ranges of the model's pb() and pvc() smooths, read from the basis settings
+#that sanitize_gamlss() stores on each smoother ($spec: x, xl, xr = fitted range padded by 1%)
 training_ranges <- function(m) {
   rngs <- list()
   for (par in m$parameters) {
-    sm <- colnames(m[[paste0(par, ".s")]])
-    for (i in seq_along(sm)) {
-      if (!grepl("^pb\\(", sm[i])) next
-      v <- all.vars(str2lang(sm[i]))[1]
-      #reaching into splinefun's environment is an internal, so fail soft
-      r <- tryCatch(range(environment(gamlss::getSmo(m, par, which = i)$fun)$z$x),
-                    error = function(e) NULL)
-      if (length(r) != 2 || !is.numeric(r) || anyNA(r)) next
-      rngs[[v]] <- if (is.null(rngs[[v]])) r else
-        c(min(rngs[[v]][1], r[1]), max(rngs[[v]][2], r[2]))
+    for (sm in m[[paste0(par, ".coefSmo")]]) {
+      spec <- sm$spec
+      if (!is.list(spec) || is.null(spec$x) || !is.numeric(spec$xl) || !is.numeric(spec$xr)) next
+      r <- c(spec$xl, spec$xr)
+      v <- spec$x
+      rngs[[v]] <- if (is.null(rngs[[v]])) r else c(max(rngs[[v]][1], r[1]), min(rngs[[v]][2], r[2]))
     }
   }
   rngs
 }
 
-#find scorable rows for a given pheno
-scorable_rows <- function(m, df, pheno, batch) {
+#find scorable rows for a given pheno. `what` names the data in messages
+scorable_rows <- function(m, df, pheno, batch, what = NULL) {
+  lab    <- if (is.null(what)) pheno else paste0(pheno, " (", what, ")")
   preds  <- unlist(list_predictors(m))
   needed <- c(pheno, preds)
   
   #check all cols available
   missing_cols <- setdiff(needed, names(df))
   if (length(missing_cols) > 0) {
-    warning(pheno, ": df is missing column(s) ", paste(missing_cols, collapse = ", "))
+    warning(lab, ": missing column(s) ", paste(missing_cols, collapse = ", "))
     return(integer(0))
   }
   
@@ -278,7 +296,7 @@ scorable_rows <- function(m, df, pheno, batch) {
     if (length(xlev) == 0) next   #not a factor in the model
     unseen <- ok & !(as.character(df[[p]]) %in% xlev)
     if (any(unseen)) {
-      warning(pheno, ": dropping ", sum(unseen), " row(s) with ", p,
+      warning(lab, ": dropping ", sum(unseen), " row(s) with ", p,
               " level(s) not seen when the model was fit")
     }
     ok <- ok & !unseen
@@ -290,7 +308,7 @@ scorable_rows <- function(m, df, pheno, batch) {
     v   <- suppressWarnings(as.numeric(df[[p]]))
     oob <- ok & !is.na(v) & (v < rngs[[p]][1] | v > rngs[[p]][2])
     if (any(oob)) {
-      warning(pheno, ": ", sum(oob), " row(s) with ", p, " outside the fitted range [",
+      warning(lab, ": ", sum(oob), " row(s) with ", p, " outside the fitted range [",
               signif(rngs[[p]][1], 6), ", ", signif(rngs[[p]][2], 6),
               "] - centiles are extrapolated")
     }
@@ -306,8 +324,139 @@ score_error <- function(...) {
                     list(message = paste0(...), call = NULL)))
 }
 
+#is `lab` (a term label) random(<batch>)?
+is_random_batch <- function(lab, batch) {
+  e <- tryCatch(str2lang(lab), error = function(err) NULL)
+  if (is.null(e) || !is.call(e) || !identical(e[[1]], as.name("random"))) return(FALSE)
+  mc <- tryCatch(match.call(gamlss::random, e), error = function(err) NULL)
+  !is.null(mc) && identical(mc$x, as.name(batch))
+}
+
+#the moments whose batch effect is removed and re-estimated for a new batch: every moment
+#whose formula has `batch` (mu & sigma: random(study_site); nu: study_site as a fixed factor
+#in some models). The adjustment fits one intercept shift per moment, which absorbs a dropped
+#random effect or fixed main effect, but not a batch interaction, so those are refused
+batch_moments <- function(m, batch) {
+  out <- character(0)
+  for (p in m$parameters) {
+    fo <- m[[paste0(p, ".formula")]]
+    if (is.null(fo) || !batch %in% all.vars(fo)) next #no batch term in moment, skip
+    labs <- attr(stats::terms(fo), "term.labels")
+    labs <- labs[vapply(labs, function(l) batch %in% all.vars(str2lang(l)), logical(1))]
+    bad  <- labs[!(labs == batch | vapply(labs, is_random_batch, logical(1), batch = batch))]
+    if (length(bad))
+      stop(p, " has ", batch, " in term(s) ", paste(bad, collapse = ", "),
+           ": only random(", batch, ") or a ", batch, " main effect can be re-estimated ",
+           "for a new batch", call. = FALSE)
+    out <- c(out, p)
+  }
+  if (length(out) == 0) stop("no moment of the model contains ", batch, call. = FALSE)
+  out
+}
+
+#predict_score.list() reads link-scale parameters with gamlss2's links for the family:
+#make sure they are the links the model was fit with
+check_links <- function(m) {
+  fam <- getFromNamespace("complete_family", "gamlss2")(m$family[1])
+  for (p in m$parameters) {
+    if (!identical(m[[paste0(p, ".link")]], fam$links[[p]]))
+      stop(p, " link '", m[[paste0(p, ".link")]], "' differs from gamlss2's '",
+           fam$links[[p]], "' for ", m$family[1], call. = FALSE)
+  }
+  invisible(TRUE)
+}
+
+#levels of `batch` seen in the fit: random() effect levels and fixed-factor levels
+known_batches <- function(m, batch) {
+  known <- character(0)
+  for (p in m$parameters) {
+    known <- union(known, m[[paste0(p, ".xlevels")]][[batch]])
+    sm <- colnames(m[[paste0(p, ".s")]])
+    for (i in which(vapply(sm, is_random_batch, logical(1), batch = batch)))
+      known <- union(known, names(gamlss::getSmo(m, p, which = i)$coef))
+  }
+  known
+}
+
+#centiles of y under response-scale parameters `par` (data frame of mu, sigma, ...)
+family_centiles <- function(fam, y, par) {
+  pfun <- get(paste0("p", fam), envir = asNamespace("gamlss.dist"))
+  do.call(pfun, c(list(q = y), as.list(par)))
+}
+
+#score the rows of `d` (all scorable) with model m. Rows from batches seen in the fit are scored
+#in-sample, with their fitted batch effect. Each new batch has its batch effect removed with
+#gamlssTools::predict_params(drop.term = batch) and re-estimated by
+#gamlss2charts::predict_score() (list method) from its reference rows:
+#  ref_mask: logical per row of d (reference rows), or NULL (all rows of the batch)
+#  ref_ext:  external reference rows (already checked as scorable), or NULL
+#returns centiles, NA where a batch had too few reference rows or its adjustment failed
+score_rows <- function(m, d, pheno, batch, ref_mask = NULL, ref_ext = NULL, min_ref, split = "") {
+  fam  <- m$family[1]
+  site <- as.character(d[[batch]])
+  y    <- d[[pheno]]
+  cent <- rep(NA_real_, nrow(d))
+
+  #scorable_rows() has already range-checked, once per pheno
+  old <- options(gamlssTools.range_check = FALSE)
+  on.exit(options(old), add = TRUE)
+
+  known  <- known_batches(m, batch)
+  in_idx <- which(site %in% known)
+  #score centiles from in-sample batches
+  if (length(in_idx) > 0) {
+    par <- gamlssTools::predict_params(m, d[in_idx, , drop = FALSE], type = "response")
+    cent[in_idx] <- family_centiles(fam, y[in_idx], par)
+  }
+
+  #ID new batches
+  new_batches <- setdiff(unique(site), known)
+  if (length(new_batches) > 0) {
+    adj <- batch_moments(m, batch) #which moments to re-estimate
+    check_links(m)
+  }
+  #loop over
+  for (b in new_batches) {
+    b_idx <- which(site == b)
+    ref_rows <- if (!is.null(ref_ext)) {
+      ref_ext[as.character(ref_ext[[batch]]) == b, , drop = FALSE]
+    } else if (!is.null(ref_mask)) {
+      d[b_idx[ref_mask[b_idx]], , drop = FALSE]
+    }
+    n_ref <- if (is.null(ref_rows)) length(b_idx) else nrow(ref_rows)
+    if (n_ref == 0 || n_ref < min_ref) {
+      warning(pheno, " split ", split, ": only ", n_ref, " reference row(s) in ", batch, " '", b,
+              "' (min_ref = ", min_ref, "); returning NA")
+      next
+    }
+
+    cent[b_idx] <- tryCatch({
+      new_rows <- d[b_idx, , drop = FALSE]
+      params <- list(new = gamlssTools::predict_params(m, new_rows, drop.term = batch))
+      if (!is.null(ref_rows)){
+        params$ref <- gamlssTools::predict_params(m, ref_rows, drop.term = batch)
+      }
+      cb <- gamlss2charts::predict_score(params, newdata = new_rows, refdata = ref_rows,
+                                         feat = pheno, family = fam, type = "cent",
+                                         adjust = TRUE, which.params = adj, scale = "link")
+      stopifnot("predict_score() returned the wrong number of centiles" =
+                  length(cb) == length(b_idx))
+      cb
+    }, error = function(e) {
+      score_error(pheno, " split ", split, ": ", batch, " '", b,
+                  "' could not be adjusted, returning NA (", conditionMessage(e), ")")
+      rep(NA_real_, length(b_idx))
+    })
+  }
+
+  #don't let centile = 1 or 0 (undef z scores)
+  cent[!is.na(cent) & cent == 1] <- 0.99999999999999994 #largest number w/o rounding to 1
+  cent[!is.na(cent) & cent == 0] <- 0.0000000000000000000000001
+  cent
+}
+
 #stream one split's model, z-score the rows it can handle, then discard
-score_split <- function(pheno, split, model_dir, model_ref, total, df, batch, ref_data, min_ref) {
+score_split <- function(pheno, split, model_dir, model_ref, total, df, batch, ref, min_ref) {
   m <- tryCatch(
     read_model(model_path(pheno, split, total, model_dir, model_ref)), #local or github url
     error = function(e) {
@@ -323,25 +472,27 @@ score_split <- function(pheno, split, model_dir, model_ref, total, df, batch, re
     warning(pheno, " split ", split, ": no scorable rows")
     return(NULL)
   }
-  
+
+  #reference rows: the --ref_data condition on the scored rows, or a scorable external CSV
+  ref_mask <- if (!is.null(ref$mask)) ref$mask[idx]
+  ref_ext  <- if (!is.null(ref$ext))
+    ref$ext[scorable_rows(m, ref$ext, pheno, batch, what = "--ref_data CSV"), , drop = FALSE]
+
   #if scoring fails, return NA for this split
-  scores <- tryCatch(
-    score_centiles(
-      m,
-      data        = as.data.frame(df)[idx, , drop = FALSE],
-      fit_data    = NULL,
-      standardize = TRUE,
-      batch_term  = batch,
-      ref_data = ref_data,
-      min_ref = min_ref
-    ),
+  cent <- if (anyNA(ref_mask)) {
+    score_error(pheno, " split ", split, ": --ref_data condition is NA for ", sum(is.na(ref_mask)),
+                " scorable row(s), returning NA")
+    NULL
+  } else tryCatch(
+    score_rows(m, as.data.frame(df)[idx, , drop = FALSE], pheno, batch,
+               ref_mask = ref_mask, ref_ext = ref_ext, min_ref = min_ref, split = split),
     error = function(e) {
       score_error(pheno, " split ", split, ": scoring failed, returning NA (",
                   conditionMessage(e), ")")
       NULL
     }
   )
-  z <- if (is.null(scores)) rep(NA_real_, length(idx)) else scores$std_score
+  z <- if (is.null(cent)) rep(NA_real_, length(idx)) else qnorm(cent)
 
   out <- data.frame(.row_id = df$.row_id[idx], z = z)
   names(out)[2] <- paste0("z_", split)
@@ -349,7 +500,7 @@ score_split <- function(pheno, split, model_dir, model_ref, total, df, batch, re
 }
 
 #score a pheno against every split model and average the z-scores
-score_pheno <- function(pheno, df, total, batch, splits = c("A", "B"), ref_data, min_ref,
+score_pheno <- function(pheno, df, total, batch, splits = c("A", "B"), ref, min_ref,
                         model_dir, model_ref) {
   per_split <- Filter(Negate(is.null), lapply(splits, score_split,
                                               pheno = pheno,
@@ -358,7 +509,7 @@ score_pheno <- function(pheno, df, total, batch, splits = c("A", "B"), ref_data,
                                               total = total, 
                                               df = df,
                                               batch = batch, 
-                                              ref_data = ref_data, 
+                                              ref = ref, 
                                               min_ref = min_ref))
   if (length(per_split) == 0) {
     warning(pheno, ": no scores")

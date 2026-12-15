@@ -16,8 +16,8 @@ Any batch (site) effects of your data are estimated and removed along the way.
    git checkout main
    ```
 
-2. **Install R packages.** You need `dplyr`, `data.table`, `gamlss`, `devtools` and `remotes`.
-   The scoring script installs `gamlssTools` and `gamlss2charts` from GitHub itself.
+2. **Install R packages.** You need `dplyr`, `data.table`, `gamlss`, `gamlss2`, `devtools` and `remotes`.
+   The scoring script installs pinned versions of `gamlssTools` and `gamlss2charts` from GitHub itself.
    See [Requirements](#requirements).
 
 3. **Format your data** as one CSV with the columns in `data_dictionary.csv`. At
@@ -77,7 +77,7 @@ including:
 
 - 68 Desikan-Killiany regions × {surface area `SA`, gray matter volume `GM`,
   cortical thickness `CT`}, e.g. `lh.SA.bankssts`
-- 30 subcortical volumes, e.g. `SUBC.Left.Hippocampus`
+- 32 subcortical volumes, e.g. `SUBC.Left.Hippocampus`
 - global measures: `GMV`, `sGMV`, `WMV`, `CSF`, `CBV`, `TBV`, `mean.CT`,
   `total.SA`
 - covariates: `fs_version_SA`/`_CT`/`_GM`, `study_site`, `sexMale`,
@@ -184,14 +184,17 @@ reference models and adds z-score and centile columns to your data.
 
 ### Requirements
 
-R with `dplyr`, `data.table`, `gamlss`, `devtools` and `remotes`. The script
-also installs the development versions of [`gamlssTools`](https://github.com/BGDlab/gamlssTools) 
-and [`gamlss2charts`](https://github.com/andy1764/gamlss2charts).
+R with `dplyr`, `data.table`, `gamlss`, `gamlss2`, `devtools` and `remotes`. The script
+also installs pinned versions of [`gamlssTools`](https://github.com/BGDlab/gamlssTools)
+and [`gamlss2charts`](https://github.com/andy1764/gamlss2charts) (the commits are set at
+the top of `oos_reference_scores.R`; `gamlss2charts` currently comes from a fork,
+[`megardn/gamlss2charts`](https://github.com/megardn/gamlss2charts), until its
+`predict_score()` changes are merged upstream).
 
-By default, helper functions and gamlss models are streamed from GitHub to save
-memory and space on your local machine. To use the scripts offline, you must
-save `oos_reference_scores_helper_funs.R` to the same directory as `oos_reference_scores.R`
-and download the necessary gamlss models. Note that reference scores are calculated as 
+`oos_reference_scores.R` uses the copy of `oos_reference_scores_helper_funs.R` in its
+own folder, and only streams the helpers from GitHub if there is none. By default the
+gamlss models are streamed from GitHub to save memory and space on your local machine.
+To use the scripts offline, download the necessary gamlss models. Note that reference scores are calculated as 
 an average across two models (each fit on a different split-half of the LBCC data, 
 see Gardner et al for details); downloading only one set of models (i.e. only split A or B) 
 may result in misleading reference scores. Pass the directory containing your local 
@@ -204,8 +207,8 @@ gamlss models to the script via `--model_dir`.
 | Column | Notes |
 |---|---|
 | `study_site` | Batch variable (change it with `--batch`). New sites are fine: their effects are estimated from your reference rows and removed. |
-| `sexMale` | Numeric 0/1 only. The script stops if it finds other values. |
-| `logAge_days` | log10 of post-conception age in days. |
+| `sexMale` | Numeric 0/1 only, with Female = 0 and Male = 1 |
+| `logAge_days` | log10 of post-conception age in days (age from birth in days + 280). |
 | at least one of `fs_version_SA`, `fs_version_CT`, `fs_version_GM` | Must use the training labels listed in Step 1. |
 | the phenotype columns | Any phenotypes you want scored. |
 | `mean.CT`, `total.SA` | Only needed with `--total TRUE` (see below). `TBV` is scored as a phenotype with `--total FALSE`, and is needed as the volume covariate with `--total TRUE`. |
@@ -235,7 +238,7 @@ underscores are interchangeable (`--min-ref` = `--min_ref`).
 | `--ref_data` | | none | Which rows define the reference group for estimating batch effects. Defaults to all rows; give either a condition on columns of `--df`, e.g. `"dx == 'CN'"`, or a path to a CSV of reference rows. |
 | `--min_ref` | | `100` | Minimum number of reference rows a site needs for its batch effect to be reliably estimated. Sites with fewer get NA scores. Default based on authors' testing. |
 | `--batch` | | `study_site` | Column holding the batch (site) variable whose effects will be estimated and removed. |
-| `--pheno_list` | | all 242 phenotypes (`all_phenos.txt` on GitHub) | To score just a subset, pass a text file of phenotypes to score, one phenotype column name per line. |
+| `--pheno_list` | | all 244 phenotypes (`all_phenos.txt` on GitHub) | To score just a subset, pass a text file of phenotypes to score, one phenotype column name per line. |
 | `--model_dir` | | none (stream from GitHub) | Alternatively, can point to a folder containing brain chart models. |
 | `--model_ref` | | `main` | Branch, tag or commit SHA of `BGDlab/sex_mod_braincharts` to stream models from. Ignored when `--model_dir` is set. Pin a tag or SHA for reproducible results. |
 
@@ -244,9 +247,9 @@ underscores are interchangeable (`--min-ref` = `--min_ref`).
 By default (`--total FALSE`), phenotypes are scored against uncorrected models.
 With `--total TRUE`, each phenotype is modeled with a brain-size covariate:
 
-- volumes (regional, subcortical and global) are corrected for `TBV`
-- cortical thickness for `mean.CT`
-- surface area for `total.SA`
+- all volumes (regional, subcortical & global), `mean.CT`, and `total.SA` are corrected for `TBV`
+- regional cortical thickness phenotypes correct for `mean.CT`
+- regional surface area for `total.SA`
 
 Those columns must then be present and non-missing. `TBV` has no
 total-corrected model (it would be corrected for itself), so it is skipped
@@ -262,6 +265,14 @@ a reference group (typically controls). Scores for all rows, patients included, 
 relative to that reference group. Each site needs at least `--min_ref` reference
 rows; otherwise scores are returned as NA. For more details, see [`gamlss2charts`](https://github.com/andy1764/gamlss2charts).
 
+How it works: for each new site, the site effects of the training sites are removed from
+every moment of the model that has one (`random(study_site)` in mu and sigma, and, for
+some phenotypes, `study_site` as a fixed effect in nu). The model's parameters are then
+predicted from its stored coefficients (`gamlssTools::predict_params()`), and
+`gamlss2charts::predict_score()` estimates one shift per moment for the new site from its
+reference rows. Because up to three shifts are estimated per site, small reference groups
+give noisy scores, so keep `--min_ref` near its default.
+
 ### Output
 
 `--out_file` contains every column of the input `--df`, in the same row order,
@@ -272,7 +283,7 @@ plus two columns for each phenotype that was scored:
 
 ### Running on a SLURM cluster
 
-Scoring all 242 phenotypes in one R session can be slow. On a SLURM cluster,
+Scoring all 244 phenotypes in one R session can be slow. On a SLURM cluster,
 `submit_oos_reference_scores.sh` splits the work into a job array with one
 phenotype per task, then stitches the results back into a single file.
 
@@ -322,11 +333,10 @@ The submit script:
 4. Submits the job array (`subjob_oos_reference_scores.sh`). Each task writes
    `<out_file stem>_array/scores/<pheno>.csv`, containing only the `.row_id`
    column and that phenotype's score columns, for the rows it scored.
-5. Submits a combine job (`combine_oos_reference_scores.R`) that starts after
-   the whole array finishes. It matches each phenotype's scores to the rows of
-   `df.csv` by `.row_id`, leaving NA for rows that weren't scored, and writes
-   `--out_file` (without `.row_id`). It warns about any phenotype with no output
-   or scores, so check its log if some phenotypes are missing.
+5. Submits a combine job (`combine_oos_reference_scores.R`) once the scoring
+   array finishes to match each phenotype's scores back to the rows of `df.csv`
+   they were derived from (saved as `--out_file`). Warns about any missing
+   phenotypes.
 
 Logs for every task and for the combine step go to `<out_file stem>_array/logs/`.
 The `<out_file stem>_array/` folder can be deleted once you've checked the
@@ -350,8 +360,8 @@ SBATCH_ARGS="--mem=16G --time=2:00:00" \
 #### Cancelling and re-running
 
 The combine job starts once every array task has ended, whether the tasks
-succeeded, failed, timed out or were cancelled. That way a few failed
-phenotypes don't block the rest of the output. Because of this:
+succeeded or not, so a few failed phenotypes don't kill the whole set.
+Because of this:
 
 - **Cancelling the array still runs the combine job**, which stitches together
   whatever finished. To stop everything, cancel both jobs. The submit script

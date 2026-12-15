@@ -30,20 +30,40 @@ skip_install <- "--skip_install" %in% argv
 install_only <- "--install_only" %in% argv
 argv <- argv[!argv %in% c("--skip_install", "--install_only")]
 
+#pinned package versions:
+#- gamlssTools: predict_params() (data-free prediction of pb()/pvc()/random() models
+#- gamlss2charts: predict_score.list() with `scale`/`which.params`, from the not-yet-merged PR
+#  at megardn/gamlss2charts. TODO: switch to andy1764/gamlss2charts@<merge SHA> once merged
+GAMLSSTOOLS_REF   <- "6a3793554a253f3cccbb86493c3f47c30c33ff82"
+GAMLSS2CHARTS_REF <- "8ce31665a4fe8ffcdd7fd4686ace96c626dbbf31"
+
 if (!skip_install) {
-  install_github_ref("BGDlab/gamlssTools", "dev")
-  install_github_ref("andy1764/gamlss2charts", "dev")
+  install_github_ref("BGDlab/gamlssTools", GAMLSSTOOLS_REF)
+  install_github_ref("megardn/gamlss2charts", GAMLSS2CHARTS_REF)
 }
 if (install_only) quit(save = "no", status = 0)
 library(gamlssTools)
 library(gamlss2charts)
 
+#fail now on stale installs (e.g. with --skip_install), rather than once per phenotype
+if (!exists("predict_params", envir = asNamespace("gamlssTools"), inherits = FALSE))
+  stop("gamlssTools ", packageVersion("gamlssTools"), " has no predict_params(); install ",
+       "BGDlab/gamlssTools@", GAMLSSTOOLS_REF, call. = FALSE)
+local({
+  ps_list <- getS3method("predict_score", "list", envir = asNamespace("gamlss2charts"),
+                         optional = TRUE)
+  if (is.null(ps_list) || !all(c("which.params", "scale") %in% names(formals(ps_list))))
+    stop("gamlss2charts ", packageVersion("gamlss2charts"), " has out-of-date predict_score()",
+         " list method; install megardn/gamlss2charts@",
+         GAMLSS2CHARTS_REF, call. = FALSE)
+})
+
 ##################################
 ### LOAD HELPER FUNCTIONS
 ##################################
 
-#source helpers from github; if that fails (e.g. no internet), fall back to
-#a local copy next to this script
+#source the helpers next to this script, so script and helpers always match; without a
+#local copy, stream them from github
 helper_url <- "https://raw.githubusercontent.com/BGDlab/sex_mod_braincharts/refs/heads/main/scoring_new_data/oos_reference_scores_helper_funs.R"
 
 script_dir <- function() {
@@ -56,18 +76,17 @@ script_dir <- function() {
   getwd()
 }
 
-tryCatch(
-  source(helper_url),
-  error = function(e) {
-    local_helpers <- file.path(script_dir(), "oos_reference_scores_helper_funs.R")
-    if (!file.exists(local_helpers))
-      stop("could not source helper functions from GitHub (", conditionMessage(e),
-           ") and no local copy found at ", local_helpers, call. = FALSE)
-    warning("could not source helper functions from GitHub (", conditionMessage(e),
-            "); using local copy at ", local_helpers, call. = FALSE)
-    source(local_helpers)
-  }
-)
+local_helpers <- file.path(script_dir(), "oos_reference_scores_helper_funs.R")
+if (file.exists(local_helpers)) {
+  source(local_helpers)
+} else {
+  tryCatch(
+    source(helper_url),
+    error = function(e)
+      stop("no helper functions at ", local_helpers, " and could not source them from ",
+           "GitHub (", conditionMessage(e), ")", call. = FALSE)
+  )
+}
 
 ##################################
 ### DEFINE ARGUMENTS
@@ -100,7 +119,7 @@ df <- fread(args$df, na.strings = c("NA", "", '""'))
 
 # phenotypes to score - defaults to all
 pheno_list <- if (!is.null(pheno)) pheno else readLines(args$pheno_list, warn = FALSE)
-pheno_list <- drop_unmodeled(pheno_list, args$total)
+pheno_list <- drop_tbv_if_total(pheno_list, args$total)
 if (length(pheno_list) == 0)
   stop("no phenotypes to score with --total ", args$total, call. = FALSE)
 
@@ -111,9 +130,9 @@ if (length(pheno_list) == 0)
 #check variables used in all phenotype models and in --ref_data
 check_df(df, args$ref_data)
 
-#stable row key: submit_oos_reference_scores.sh numbers the rows in advance (in its copy
-#of --df) so every array task and the combine step share it; otherwise number them here
+#stable row key
 if (".row_id" %in% names(df)) {
+  #already numbered if ran 'submit_oos_reference_scores.sh', check
   stopifnot(".row_id must be unique, non-missing whole numbers" =
               is.numeric(df$.row_id) && !anyNA(df$.row_id) &&
               all(df$.row_id == round(df$.row_id)) && !anyDuplicated(df$.row_id))
@@ -121,10 +140,14 @@ if (".row_id" %in% names(df)) {
   df$.row_id <- seq_len(nrow(df))
 }
 
-df <- df %>%
-  mutate(sexMale_x_logAge = sexMale * logAge_days) #calculate sex x age interaction
-
 df <- as.data.frame(df)
+
+#the models' sex coding (sexEffect = -1 female / +1 male), from sexMale
+df <- add_sex_effect(df)
+if (is.data.frame(args$ref_data)) args$ref_data <- add_sex_effect(args$ref_data)
+
+#reference rows for estimating new batches' offsets: a condition is evaluated here, once
+ref <- resolve_ref(args$ref_data, df)
 
 #with a local model directory, fail now if it is missing or incomplete
 check_model_dir(args$model_dir, pheno_list, args$total)
@@ -142,7 +165,7 @@ results <- lapply(pheno_list, score_pheno_logged,
                   df = df,
                   total = args$total,
                   batch = args$batch,
-                  ref_data = args$ref_data,
+                  ref = ref,
                   min_ref = args$min_ref,
                   model_dir = args$model_dir,
                   model_ref = args$model_ref)
