@@ -18,7 +18,7 @@ if(!require('pacman')) {
 }
 pacman::p_load(data.table, ggplot2, tidyverse, ggrepel, gamlss, ggseg, ggsegExtra, RESI, paletteer, gcplyr, legendry, cowplot, ragg, systemfonts)
 
-devtools::install_github("BGDlab/gamlssTools@dev", force=TRUE)
+#devtools::install_github("BGDlab/gamlssTools@dev", force=TRUE)
 library(gamlssTools)
 
 sa_list <- readRDS("./pheno_lists/cortical_surf.rds")
@@ -300,9 +300,9 @@ layout_fig5 <- function(dx_brain, boxplot, disagree, ncol = 2) {
     theme(legend.position = "bottom") +
     labs(fill = "Brain Chart Model")
   # same facet grid in both, so align their panel rows
-  bottom <- pg(boxplot, disagree, nrow = 1, align = "h", axis = "tb", labels = c("B", "C"))
+  bottom <- pg(boxplot, disagree, nrow = 1, rel_widths= c(2,1), align = "h", axis = "tb", labels = c("B", "C"))
 
-  list(plot = pg(top, bottom, ncol = 1, rel_heights = c(1, 1), labels = c("A", "")),
+  list(plot = pg(top, bottom, ncol = 1, rel_heights = c(1, 1.2), labels = c("A", "")),
        height = 6)
 }
 
