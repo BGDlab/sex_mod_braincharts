@@ -301,7 +301,7 @@ relabel_facets <- function(p, map = c("Subcortical Vol" = "Subcortical\nVol")) {
 #                  (NULL = same as BRAIN_GAP)
 #   BRAIN_EXPAND:  FALSE drops the padding coord_sf adds around the brains inside each panel
 BRAIN_OUTLINE <- 0.6   # black outline ~0.6 pt on a ~0.9 pt halo; hatching at the 0.28 pt floor
-BRAIN_GAP     <- 4
+BRAIN_GAP     <- 10
 BRAIN_GAP_X   <- 14
 BRAIN_EXPAND  <- FALSE
 

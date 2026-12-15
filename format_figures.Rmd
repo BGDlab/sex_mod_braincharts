@@ -97,11 +97,18 @@ age_by_sex_plt <- readRDS("figs/ggobjs/agebysex_B.rds")
 
 ```{r}
 # Fig 1: A = centile fan | B = age-by-sex brain plot + vertical legend
-layout_fig1 <- function(fan, brain) {
+# The legend is attached to the brain stack, and B gets exactly the width the stack needs at
+# this height (stack_width()), so A takes the rest and no spare width ends up in the gaps.
+#   height: figure height (in); the brains scale with it
+#   gap:    space between A and B (in)
+layout_fig1 <- function(fan, brain, height = 4.6, gap = 0.1) {
   leg <- brain_legend(brain[[2]], "right", bar_length = 1.2)
-  right <- plot_grid(brain_stack(brain), leg, nrow = 1, rel_widths = c(1, .25))
-  list(plot = pg(fan, right, nrow = 1, rel_widths = c(1.45, 1), labels = c("A", "B")),
-       height = 4.6)
+  stack <- brain_stack(brain, legend = leg, legend_side = "right")
+  stack <- gtable::gtable_add_rows(stack, unit(10, "pt"), pos = 0)   # room above for "B"
+  w_b <- stack_width(stack, height)
+  list(plot = pg(fan, NULL, stack, nrow = 1, rel_widths = c(FIG_W2 - w_b - gap, gap, w_b),
+                 labels = c("A", "", "B")),
+       height = height)
 }
 
 fig1 <- layout_fig1(panels1[[1]], age_by_sex_plt)
