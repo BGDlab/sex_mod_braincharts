@@ -328,31 +328,6 @@ source("code/fig_specs.R")   # theme_fig(), pg(), save_fig(), FIG_* / TXT_PT siz
 spin_cat_labels <- c("Regional CT" = "CT", "Regional SA" = "SA", "Regional Vol" = "Volume")
 spin_split_lab  <- c(A = "Split A", B = "Split B")
 
-# ---- figure data: one row per test ----
-# z = (obs - null mean) / null sd: every metric is oriented so positive = toward male
-#   male_share: more male- than female-biased regions among dx-significant ones
-#   dom_diff:   dx-significant regions more male-biased than the rest
-#   spearman:   higher (signed) case-control RESI where males are larger / more variable
-spin_fig_df <- function(cc_spin, cc_age_spin) {
-  stopifnot("null" %in% names(cc_spin), "null" %in% names(cc_age_spin))   # need keep_null = TRUE
-  bind_rows(mutate(cc_spin, timing = "lifespan"),
-            mutate(cc_age_spin, timing = "case age")) %>%
-    mutate(
-      map = factor(if_else(grepl("sigma", y), "Variability", "Median"),
-                   levels = c("Median", "Variability")),
-      test = dplyr::recode(metric, male_share = "Male share", dom_diff = "Dx regions − rest",
-                    spearman = "ρ with RESI"),
-      row = factor(paste0(test, " (", timing, ")"),
-                   levels = rev(c("Male share (lifespan)", "Dx regions − rest (lifespan)",
-                                  "ρ with RESI (lifespan)", "Dx regions − rest (case age)",
-                                  "ρ with RESI (case age)"))),
-      dx_tested = factor(dx_tested, levels = dx_levels),
-      z = (obs - null_mean) / null_sd,
-      null_lo = map_dbl(null, \(v) if (length(v)) quantile(v, 0.025, na.rm = TRUE) else NA),
-      null_hi = map_dbl(null, \(v) if (length(v)) quantile(v, 0.975, na.rm = TRUE) else NA)) %>%
-    dplyr::select(-null)
-}
-
 # ---- forest plot: one column per test (own x axis), rows = phenotype ----
 # A = median maps, B = variability maps. Reference line: 0 (no difference / no correlation),
 # 0.5 for male share (equal M/F counts).
@@ -362,12 +337,23 @@ forest_cols <- function(which_map) {
   diff <- "sex difference"
   share <- "Male share of\nsex-biased dx regions"
   dom   <- paste0("Dx regions − others:\nmean ", diff)
-  rho   <- paste0("Spearman ρ:\nRESI vs ", diff)
+  rho   <- paste0("Spearman ρ:\nS vs ", diff)
   c("Male share (lifespan)"              = share,
     "Dx regions − rest (lifespan)"  = dom,
     "ρ with RESI (lifespan)"        = rho,
     "Dx regions − rest (case age)"  = dom,
     "ρ with RESI (case age)"        = rho)
+}
+
+# x breaks: ask for more until at least 3 land inside the panel (n.breaks = 4 alone can leave
+# only 0 when the nice steps, e.g. +/-0.5, fall just outside a column's range)
+spin_x_breaks <- function(lims) {
+  for (n in 4:8) {
+    b <- scales::extended_breaks(n = n)(lims)
+    b <- b[b >= lims[1] & b <= lims[2]]
+    if (length(b) >= 3) return(b)
+  }
+  b
 }
 
 # One forest panel: the tests of one map at one timing ("lifespan" or "case age")
@@ -395,12 +381,13 @@ plot_spin_forest_tests <- function(df, which_map, which_timing, y_axis = TRUE, r
     facet_grid(rows = vars(pheno_cat), cols = vars(col), scales = "free_x",
                labeller = labeller(pheno_cat = spin_cat_labels)) +
     scale_y_discrete(limits = rev) +
-    scale_x_continuous(n.breaks = 4, labels = \(x) sub("-", "−", format(x, drop0trailing = TRUE))) +
+    scale_x_continuous(breaks = spin_x_breaks, labels = \(x) sub("-", "−", format(x, drop0trailing = TRUE))) +
     scale_shape_manual(values = c(A = 21, B = 24), labels = spin_split_lab, name = NULL) +
     scale_fill_manual(values = c("n.s." = "white", "p_spin < .05" = "gray55", "FDR < .05" = "black"),
                       name = NULL, drop = FALSE, na.translate = FALSE) +
-    guides(fill = guide_legend(override.aes = list(shape = 21), order = 2),
-           shape = guide_legend(override.aes = list(fill = "white"), order = 1)) +
+    guides(colour = "none",
+       fill = guide_legend(override.aes = list(shape = 21), order = 2),
+       shape = guide_legend(override.aes = list(fill = "white"), order = 1)) +
     labs(x = NULL, y = NULL) +
     theme_fig() +
     theme(legend.position = "bottom",
@@ -456,7 +443,30 @@ plot_spin_forest_all <- function(df) {
 ```
 
 ```{r}
-spin_fig_data <- spin_fig_df(cc_spin, cc_age_spin)
+# ---- figure data: one row per test ----
+# z = (obs - null mean) / null sd: every metric is oriented so positive = toward male
+#   male_share: more male- than female-biased regions among dx-significant ones
+#   dom_diff:   dx-significant regions more male-biased than the rest
+#   spearman:   higher (signed) case-control RESI where males are larger / more variable
+stopifnot("null" %in% names(cc_spin), "null" %in% names(cc_age_spin))   # need keep_null = TRUE
+spin_fig_data <- bind_rows(mutate(cc_spin, timing = "lifespan"),
+            mutate(cc_age_spin, timing = "case age")) %>%
+    mutate(
+      map = factor(if_else(grepl("sigma", y), "Variability", "Median"),
+                   levels = c("Median", "Variability")),
+      test = dplyr::recode(metric, male_share = "Male share", dom_diff = "Dx regions − rest",
+                    spearman = "ρ with RESI"),
+      row = factor(paste0(test, " (", timing, ")"),
+                   levels = rev(c("Male share (lifespan)", "Dx regions − rest (lifespan)",
+                                  "ρ with RESI (lifespan)", "Dx regions − rest (case age)",
+                                  "ρ with RESI (case age)"))),
+      dx_tested = factor(dx_tested, levels = dx_levels),
+      z = (obs - null_mean) / null_sd,
+      null_lo = map_dbl(null, \(v) if (length(v)) quantile(v, 0.025, na.rm = TRUE) else NA),
+      null_hi = map_dbl(null, \(v) if (length(v)) quantile(v, 0.975, na.rm = TRUE) else NA)) %>%
+    dplyr::select(-null)
+
+#fig
 spin_fig <- plot_spin_forest_all(spin_fig_data)
 save_fig("supp_spin_forest_all", spin_fig, height = 7.2, dir = "figs/supplement")
 ```

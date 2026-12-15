@@ -324,8 +324,10 @@ read_subject_stats <- function(subj_dir) {
 # ---- *stats2table readers --------------------------------------------------
 
 read_group_table <- function(path) {
-  tab <- utils::read.delim(path, check.names = FALSE, stringsAsFactors = FALSE)
-  ids <- as.character(tab[[1]])
+  #read as text so subject IDs keep their exact spelling (e.g. leading zeros in "001")
+  tab <- utils::read.delim(path, check.names = FALSE, stringsAsFactors = FALSE,
+                           colClasses = "character")
+  ids <- trimws(tab[[1]])
   mat <- as.matrix(tab[, -1, drop = FALSE])
   storage.mode(mat) <- "double"
   rownames(mat) <- ids

@@ -118,10 +118,13 @@ print(args)
 df <- fread(args$df, na.strings = c("NA", "", '""'))
 
 # phenotypes to score - defaults to all
-pheno_list <- if (!is.null(pheno)) pheno else readLines(args$pheno_list, warn = FALSE)
+pheno_list <- if (!is.null(pheno)) pheno else read_pheno_list(args$pheno_list)
 pheno_list <- drop_tbv_if_total(pheno_list, args$total)
 if (length(pheno_list) == 0)
   stop("no phenotypes to score with --total ", args$total, call. = FALSE)
+#only fetch models for phenotypes that are columns of --df (the default list has all of them)
+pheno_list <- keep_phenos_in_df(pheno_list, df,
+                                quiet = identical(args$pheno_list, DEFAULTS$pheno_list))
 
 ##################################
 ### VALIDATE INPUT DATA
@@ -141,6 +144,9 @@ if (".row_id" %in% names(df)) {
 }
 
 df <- as.data.frame(df)
+
+#sexEffect is derived from sexMale for the models; keep any input column of that name for the output
+input_sex_effect <- df[["sexEffect"]]
 
 #the models' sex coding (sexEffect = -1 female / +1 male), from sexMale
 df <- add_sex_effect(df)
@@ -170,8 +176,9 @@ results <- lapply(pheno_list, score_pheno_logged,
                   model_dir = args$model_dir,
                   model_ref = args$model_ref)
 
-df_cent <- Filter(Negate(is.null), lapply(results, `[[`, "scores"))
-log_df  <- do.call(rbind, lapply(results, `[[`, "log"))
+df_cent  <- Filter(Negate(is.null), lapply(results, `[[`, "scores"))
+log_df   <- do.call(rbind, lapply(results, `[[`, "log"))
+sites_df <- do.call(rbind, lapply(results, `[[`, "sites"))
 
 print(paste0("scored ", length(df_cent), "/", length(pheno_list), " phenotypes on ",
              nrow(df), " subjects"))
@@ -183,6 +190,8 @@ if (!is.null(pheno)) {
   #array task (--pheno): write just the row key and this pheno's scores (scored rows only)
   fwrite(if (length(df_cent) > 0) df_cent[[1]] else data.frame(.row_id = integer(0)),
          args$out_file)
+  #and how each site was scored, for combine_oos_reference_scores.R's SITES summary
+  if (!is.null(sites_df)) fwrite(sites_df, sites_file(args$out_file))
 } else {
   #rejoin to the full input data by row key
   df_full_cent <- df
@@ -193,6 +202,7 @@ if (!is.null(pheno)) {
     }
   }
   df_full_cent$.row_id <- NULL
+  df_full_cent$sexEffect <- input_sex_effect #NULL (dropped) unless --df had this column
   fwrite(df_full_cent, args$out_file)
 }
 
@@ -218,3 +228,6 @@ if (is.null(log_df)) {
     }
   }
 }
+
+#how each site was scored: in-sample (training site label) vs out-of-sample (re-estimated)
+report_sites(sites_df, length(pheno_list))

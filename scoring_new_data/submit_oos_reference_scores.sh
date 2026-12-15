@@ -72,6 +72,8 @@ Rscript -e '
   source(a[4])
   df <- data.table::fread(a[2], na.strings = c("NA", "", "\"\""))
   check_df(df, if (nzchar(a[5])) a[5])
+  #say now how many rows a --ref_data condition leaves out of the reference group (NA rows)
+  if (nzchar(a[5]) && !file.exists(a[5])) invisible(resolve_ref(a[5], add_sex_effect(df)))
   if (".row_id" %in% names(df))
     stop("--df already has a .row_id column; rename or remove it", call. = FALSE)
   data.table::set(df, j = ".row_id", value = seq_len(nrow(df)))
