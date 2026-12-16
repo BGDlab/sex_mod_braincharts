@@ -138,10 +138,14 @@ point_ci_sum <- glob_phenos_point_ci %>%
 
 #SIGNIFICANT DIFFS
 point_ci_sum %>% 
-  filter(overlap_max==FALSE)
+  filter(overlap_max==FALSE) %>%
+  select(cv_sample, pheno, age_lower_max_M, age_upper_max_M, age_lower_max_F, age_upper_max_F) %>%
+  mutate(across(starts_with("age_"), ~ (.x-280)/365.25))
+
 point_ci_sum %>% filter(overlap_deriv==FALSE)
 
-true_pts
+true_pts %>%
+  mutate(age = (age-280)/365.25)
 ```
 
 ```{r}
