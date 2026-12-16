@@ -242,3 +242,6 @@ the models and test out-of-sample scoring pipelines are saved in `code/sharing_c
 # Out-of-Sample Scoring
 The brain chart models fit in this paper can be used to calculate reference scores for new data.
 See [scoring_new_data/README.md](scoring_new_data/README.md) for instructions.
+
+# License
+This work is licensed under CC BY-NC-ND 4.0. To view a copy of this license, visit https://creativecommons.org/licenses/by-nc-nd/4.0/
