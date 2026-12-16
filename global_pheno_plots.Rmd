@@ -303,6 +303,10 @@ cent_plt_pct_mean <- glob_mean %>%
 saveRDS(cent_plt_pct_mean, "figs/ggobjs/glob_trajectories.rds")
 ggsave("figs/glob_trajectories.png", cent_plt_pct_mean, dpi=1200, width=7.25, height=4)
 
+#pdf version for richard
+ggsave("figs/glob_trajectories.pdf", cent_plt_pct_mean, width = 7.25, height = 4, units = "in",
+         device = cairo_pdf, bg = "white")
+
 glob_mean_sums_long %>%
   filter(pheno=="sGMV" & (metric == "max_M" | metric == "max_F")) %>%
   mutate(age = (age-280)/365.25)

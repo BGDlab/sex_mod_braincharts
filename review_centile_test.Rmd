@@ -688,7 +688,7 @@ effect_size_ridge_plt <- ridge_df %>%
                       alpha = .5, rel_min_height = 0.005, from = 0) +
    scale_fill_manual(labels = c("full" = "Sex-Moderated", "null" = "Sex-Intercept Only"),
                         values = c("full" = "#216936FF",
-                                   "null" = "purple")) +
+                                   "null" = "#962f78")) +
   geom_text(data = wilcox_df,
             aes(x = x_end * 1.2, y = pheno_cat, label = label),
             hjust = 0, vjust = -1, size = 2.5, inherit.aes = FALSE) +
