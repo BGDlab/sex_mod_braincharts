@@ -848,7 +848,7 @@ for (dx_name in dx_levels) {
 
   # Combine both panels + single legend on right
   dx_plt <- cowplot::plot_grid(
-    cowplot::plot_grid(plt_full_titled, plt_null_titled, ncol = 2),
+    cowplot::plot_grid(plt_null_titled, plt_full_titled, ncol = 2), #sex-intercept left, sex-moderated right (matches t-test plots)
     shared_legend,
     ncol = 2,
     rel_widths = c(12, 1)
@@ -945,7 +945,7 @@ for (dx_name in dx_levels) {
 
   # Combine both panels + single legend on right
   dx_plt <- cowplot::plot_grid(
-    cowplot::plot_grid(plt_full_titled, plt_null_titled, ncol = 2),
+    cowplot::plot_grid(plt_null_titled, plt_full_titled, ncol = 2), #sex-intercept left, sex-moderated right (matches t-test plots)
     shared_legend,
     ncol = 2,
     rel_widths = c(12, 1)
@@ -1021,7 +1021,7 @@ for (dx_name in dx_levels) {
   shared_legend <- full_parts[[2]]
 
   dx_plt <- plot_grid(
-    plot_grid(plt_full, plt_null, ncol = 2),
+    plot_grid(plt_null, plt_full, ncol = 2), #sex-intercept left, sex-moderated right (matches t-test plots)
     shared_legend,
     ncol = 2,
     rel_widths = c(12, 1)
