@@ -6,11 +6,11 @@
 #SBATCH --mem=4G
 #SBATCH --cpus-per-task=1
 
-SRC=${1:-/mnt/isilon/bgdlab_processing/Margaret/sex_mod_pvc/figs/supp_pdfs}
-DEST=${2:-box:Downloads/supp_pdfs}
+SRC=${1:-/mnt/isilon/bgdlab_processing/Margaret/sex_mod_pvc/figs}
+DEST=${2:-box:sex_mod_pvc_figs}
 
 ~/rclone-v1.75.1-linux-amd64/rclone copy "$SRC" "$DEST" \
-  --include "*.pdf" \
+  --exclude "*.rds" \
   --progress \
   --transfers 8 \
   --checkers 16 \
