@@ -302,7 +302,7 @@ cent_disagree_plt <- readRDS("figs/ggobjs/cent_disagree_bar_plt.rds")
 #        B = global-phenotype boxplots | C = model-disagreement bars, side by side
 #        (each re-faceted to `ncol` columns so the angled tick labels have room)
 #   bottom_height: inches for the B/C row; the A row is as tall as the brains need at full width
-layout_fig5 <- function(dx_brain, boxplot, disagree, ncol = 2, bottom_height = 3.3) {
+layout_fig5 <- function(dx_brain, boxplot, disagree, ncol = 2, bottom_height = 3.5) {
   leg <- brain_legend(dx_brain[[1]], "right", bar_length = 1.2)
   # six columns make the subcortex row too short for "Subcortical" on one line.
   # The legend is attached beside the panel rows, so A can span the full width.
@@ -330,7 +330,7 @@ layout_fig5 <- function(dx_brain, boxplot, disagree, ncol = 2, bottom_height = 3
     guides(fill = guide_legend(title.position = "top", title.hjust = 0.5))
   # line up the tops of their panels only: C's two-line legend is taller than B's, and
   # aligning the bottoms too would leave B's panels short with blank space around its legend
-  bottom <- pg(boxplot, disagree, nrow = 1, rel_widths = c(2, 1), align = "h", axis = "t",
+  bottom <- pg(boxplot, disagree, nrow = 1, rel_widths = c(2.3, 1), align = "h", axis = "t",
                labels = c("B", "C"))
 
   list(plot = pg(brain, bottom, ncol = 1, rel_heights = c(top_height, bottom_height),
