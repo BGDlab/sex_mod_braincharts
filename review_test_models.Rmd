@@ -285,6 +285,23 @@ B_plt_uncor <- plot_cv_brain(df = LR.df_uncor_novent_B,
                           direction = -1,
                           fill_values = NULL)
 saveRDS(B_plt_uncor, "figs/ggobjs/agebysex_B.rds")
+
+#NS
+LR.df_uncor %>%
+  filter(cv_sample=="B" & sig_fdr=="FALSE")
+converged <- LR.df_uncor %>%
+  filter(cv_sample=="B") %>%
+  pull(pheno)
+setdiff(pheno_list, converged)
+
+#Across samples
+LR.df_uncor %>%
+  filter(sig_fdr=="FALSE") %>%
+  select(pheno, cv_sample)
+converged <- LR.df_uncor %>%
+  filter(cv_sample=="A") %>%
+  pull(pheno)
+setdiff(pheno_list, converged)
 ```
 
 ###Sensitivity Analyses

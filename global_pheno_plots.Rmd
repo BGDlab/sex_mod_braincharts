@@ -138,10 +138,14 @@ point_ci_sum <- glob_phenos_point_ci %>%
 
 #SIGNIFICANT DIFFS
 point_ci_sum %>% 
-  filter(overlap_max==FALSE)
+  filter(overlap_max==FALSE) %>%
+  select(cv_sample, pheno, age_lower_max_M, age_upper_max_M, age_lower_max_F, age_upper_max_F) %>%
+  mutate(across(starts_with("age_"), ~ (.x-280)/365.25))
+
 point_ci_sum %>% filter(overlap_deriv==FALSE)
 
-true_pts
+true_pts %>%
+  mutate(age = (age-280)/365.25)
 ```
 
 ```{r}
@@ -298,6 +302,10 @@ cent_plt_pct_mean <- glob_mean %>%
   labs(y="% Maximum Sex-Difference")
 saveRDS(cent_plt_pct_mean, "figs/ggobjs/glob_trajectories.rds")
 ggsave("figs/glob_trajectories.png", cent_plt_pct_mean, dpi=1200, width=7.25, height=4)
+
+#pdf version for richard
+ggsave("figs/glob_trajectories.pdf", cent_plt_pct_mean, width = 7.25, height = 4, units = "in",
+         device = cairo_pdf, bg = "white")
 
 glob_mean_sums_long %>%
   filter(pheno=="sGMV" & (metric == "max_M" | metric == "max_F")) %>%
