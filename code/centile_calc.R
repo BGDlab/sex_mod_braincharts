@@ -83,15 +83,20 @@ df_clean <- df_clean %>% na.omit()
 stopifnot(length(unique(df_clean$dx_recode))==2)
 
 ##### CALCULATE CENTILES #####
+#warn about rows outside the fit data's covariate range (score_centiles() skips this check without fit_data)
+invisible(check_range(subset(as.data.frame(df.og), select = pred_vec), subset(as.data.frame(df_clean), select = pred_vec)))
+
 print("calculating centiles...")
 
+#score every model data-free, without fit_data: given fit_data, gamlssTools a0ab401 (r_gamlss:0.3.0) rebuilds
+#pvc models but sends models without pvc (null, null2) through predictAll(), so full and null scores would
+#come from different prediction engines
 df_cent <- lapply(names(mod_list), function(mn){
   m <- mod_list[[mn]]
-  out_df <- pred_og_centile(
+  out_df <- score_centiles(
     m,
-    og.data = df.og,
-    new.data = df_clean,
-    get.std.scores = TRUE
+    data = df_clean,
+    standardize = TRUE
   )
   # rename columns dynamically to include pheno and model type
   names(out_df) <- paste0(
