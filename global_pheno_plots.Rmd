@@ -312,6 +312,80 @@ glob_mean_sums_long %>%
   mutate(age = (age-280)/365.25)
 ```
 
+log-age version, trimmed to ages where both splits contribute.
+Self-contained: every object here ends in _log, so glob_mean etc. used by the chunks below are untouched
+```{r}
+mean_cis_log <- boot$bands %>%
+  filter(cv_sample == "mean") %>%
+  select(pheno, age_days, sim_lower, sim_upper)
+
+glob_mean_log <- glob_phenos_tbv %>%
+  group_by(pheno, age_days) %>%
+  summarise(across(all_of(sum_cols), mean),
+            n_splits = n_distinct(cv_sample), .groups = "drop") %>%   #how many splits went into each age
+  filter(n_splits == 2) %>%                                           #drop ends covered by only one split
+  left_join(mean_cis_log, by = c("pheno", "age_days")) %>%
+  group_by(pheno) %>%
+  mutate(max_abs = max(abs(centile_M_minus_F_agez), na.rm = TRUE),
+         across(c(centile_M_minus_F_agez, sim_lower, sim_upper), ~ .x / max_abs * 100)) %>%
+  ungroup() %>%
+  mutate(logAge_days = log10(age_days))   #in the data frame itself, so format_x_axis() below can see it
+
+stopifnot(nrow(glob_mean_log) > 0)   #0 rows = splits on different age grids, nothing matched
+
+glob_mean_sums_long_log <- traj_points(glob_mean_log, by = "pheno") %>%
+  mutate(logAge_days = log10(age))
+
+metric_labels_log <- c(
+      "max_sex_diff" = "Max Sex Bias",
+      "min_sex_diff" = "Min Sex Bias",
+      "max_deriv"    = "Max Change Sex Bias",
+      "max_M"        = "Max Male",
+      "max_F"        = "Max Female",
+      "max_deriv_M"  = "Max Change Male",
+      "max_deriv_F"  = "Max Change Female"
+    )
+
+cent_plt_pct_mean_log <- glob_mean_log %>%
+  ggplot() +
+  geom_hline(yintercept = 0, linetype = 'dashed', color = 'grey20') +
+  geom_ribbon(aes(x = logAge_days, ymin = sim_lower, ymax = sim_upper, fill = pheno), color = NA, alpha = 0.12) +
+  geom_line(aes(x = logAge_days, y = centile_M_minus_F_agez, group = pheno, color = pheno), linewidth = 1.2) +
+  geom_point(
+    data = glob_mean_sums_long_log,
+    aes(x = logAge_days, y = value, color = pheno, shape = metric),
+    size = 7 / .pt          # ~7 pt symbols (spec: 6-8 pt)
+  ) +
+  scale_shape_manual(
+    values = c(
+      "max_sex_diff" = 19,
+      "min_sex_diff" = 15,
+      "max_deriv"    = 18,
+      "max_M"        = 2,
+      "max_F"        = 6,
+      "max_deriv_M"  = 3,
+      "max_deriv_F"  = 4
+    ),
+    labels = metric_labels_log,
+    name = "Metric"
+  ) +
+  scale_color_discrete(labels = pheno_labels, name = "Phenotype") +
+  scale_fill_discrete(labels = pheno_labels, name = "Phenotype") +
+  theme_minimal(base_size = TXT_PT, base_family = FIG_FONT) +
+  theme(plot.title = element_blank(),
+        legend.key.size = unit(0.15, "in"),
+        legend.box.spacing = unit(2, "pt"),
+        legend.position = "left") +
+  fig_grid +
+  format_x_axis("log_lifespan_fetal", glob_mean_log$logAge_days) +
+  labs(y = "% Maximum Sex-Difference")
+cent_plt_pct_mean_log
+
+#pdf version for richard
+ggsave("figs/glob_trajectories_log.pdf", cent_plt_pct_mean_log, width = 7.25, height = 4, units = "in",
+       device = cairo_pdf, bg = "white")
+```
+
 for presentation
 ```{r}
 pheno_levels <- if (is.factor(glob_mean$pheno)) {
